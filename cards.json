@@ -1,0 +1,106 @@
+[
+  {
+    "kategorie": "Netzhaut",
+    "begriff": "Morbus Stargardt",
+    "definition": "Hereditäre Makuladystrophie mit Beginn in der Kindheit/Jugend. Häufigste juvenile Makuladegeneration. Meist autosomal-rezessiv (ABCA4-Gen).",
+    "diagnose": "Funduskopie: gelbliche Flecken (Fundus flavimaculatus), zentrale Areale. Später 'Kupfermünzen'-Aspekt der Makula. Fluoreszenzangiographie: 'Dark choroid'. OCT: Verlust der äußeren Netzhautschichten. ERG oft normal.",
+    "therapie": "Keine kausale Therapie. Unterstützung mit Sehhilfen (Lupen). Lichtschutz (Sonnenbrillen) zur Verlangsamung der Progression (Akkumulation von Lipofuszin).",
+    "wissenswertes": "Keine Beteiligung der dunklen Adaptation (im Gegensatz zur Retinitis pigmentosa). ABCA4-Mutationen finden sich auch bei Retinitis pigmentosa und Cone-Rod-Dystrophie."
+  },
+  {
+    "kategorie": "Netzhaut",
+    "begriff": "Diabetische Retinopathie (DR)",
+    "definition": "Mikrovaskuläre Komplikation des Diabetes mellitus. Einteilung in nicht-proliferative DR (NPDR) und proliferative DR (PDR).",
+    "diagnose": "NPDR: Mikroaneurysmen, harte Exsudate, Punkt- und Fleckblutungen, Cotton-Wool-Spots. PDR: Neovaskularisationen (NVD, NVE), präretinale/vitreale Blutungen. OCT: Makulaödem (DMÖ).",
+    "therapie": "Systemisch: Optimale Blutzucker-, Blutdruck- und Lipideinstellung. Ophthalmologisch: Intravitreale Anti-VEGF-Injektionen (z.B. Ranibizumab, Aflibercept) bei DMÖ. Panretinale Photokoagulation (PRP) bei PDR. Vitrektomie bei nicht resorbierbarer Glaskörperblutung / Traktionsablatio.",
+    "wissenswertes": "Screening: Ab Typ-1-Diabetes 5 Jahre nach Diagnose, ab Typ-2-Diabetes sofort bei Diagnose. Schwangerschaft ist ein Risikofaktor für eine schnelle Progression!"
+  },
+  {
+    "kategorie": "Netzhaut",
+    "begriff": "Altersbedingte Makuladegeneration (AMD)",
+    "definition": "Degeneration der Makula (zentrales Sehen) bei über 50-Jährigen. Einteilung in trockene (85%) und feuchte (15%) AMD.",
+    "diagnose": "Trockene AMD: Drusen, geographische Atrophie (GA). Feuchte AMD: Choroidale Neovaskularisation (CNV), subretinale Flüssigkeit, Blutungen. OCT und Fluoreszenzangiographie sind diagnostisch entscheidend.",
+    "therapie": "Trockene AMD: Keine kausale Therapie. Hochdosierte Antioxidantien (AREDS-Studie) zur Progressionsverzögerung. Feuchte AMD: Intravitreale Anti-VEGF-Injektionen (Goldstandard).",
+    "wissenswertes": "Amsler-Netz zum Selbsttest (Metamorphopsien). Risikofaktoren: Rauchen, genetische Prädisposition (CFH-Gen), Alter. Trockene AMD kann in feuchte AMD übergehen."
+  },
+  {
+    "kategorie": "Netzhaut",
+    "begriff": "Retinitis pigmentosa (RP)",
+    "definition": "Heterogene Gruppe erblicher Netzhautdystrophien mit primärem Verlust der Stäbchen (Nachtblindheit). Meist autosomal-rezessiv, -dominant oder X-chromosomal.",
+    "diagnose": "Trias: Knochenbälkchenartige Pigmentierungen, Gefäßverengung, blasse Papille. Klinisch: Nachtblindheit, Gesichtsfeldeinschränkung (Tunnelblick), ERG stark reduziert/erloschen.",
+    "therapie": "Keine kausale Therapie. Gentherapie (Voretigen neparvovec) bei RPE65-Mutationen zugelassen. Hilfsmittel, Blendschutz, Vitamin-A-Gabe (umstritten).",
+    "wissenswertes": "Optikusatrophie und Katarakt (typischerweise hintere Schalenkatarakt) sind häufige Komplikationen. Usher-Syndrom: RP + Innenohrschwerhörigkeit."
+  },
+  {
+    "kategorie": "Glaukom",
+    "begriff": "Primäres Offenwinkelglaukom (POWG)",
+    "definition": "Chronische, progrediente Optikusneuropathie mit typischen Gesichtsfeldausfällen. Der Augeninnendruck (IOD) ist der Hauptrisikofaktor, aber nicht zwingend erhöht.",
+    "diagnose": "Offener Kammerwinkel in der Gonioskopie. Papille: Cup-Disc-Ratio (CDR) > 0.5 oder Asymmetrie > 0.2, Randsaumausdünnung, RNFL-Defekte (OCT). Gesichtsfeld: Bjerrum-Skotom, nasale Stufe.",
+    "therapie": "Ziel: Senkung des IOD um 20-30%. 1. Wahl: Prostaglandin-Analoga (Latanoprost, Tafluprost). Alternativen: Betablocker (Timolol), Alpha-2-Agonisten (Brimonidin), Carboanhydrasehemmer (Dorzolamid). Chirurgisch: Trabekulektomie, MIGS, SLT.",
+    "wissenswertes": "Der IOD ist der einzige beeinflussbare Risikofaktor. Die Therapie muss lebenslang erfolgen. Das Normaldruckglaukom (IOD < 21 mmHg) hat oft eine vaskuläre Komponente."
+  },
+  {
+    "kategorie": "Glaukom",
+    "begriff": "Akuter Glaukomanfall",
+    "definition": "Notfall mit massivem IOD-Anstieg bei engem Kammerwinkel (flache Vorderkammer, kurze Bulbuslänge).",
+    "diagnose": "Symptome: Starke Augenschmerzen, Kopfschmerzen, Übelkeit/Erbrechen, Sehverschlechterung (Nebel), Halos. Klinik: Gerötetes Auge, steinharter Bulbus (IOD oft > 40 mmHg), mittelweite, lichtstarre Pupille, Hornhautödem.",
+    "therapie": "Notfall: IOD-Senkung sofort! Lokal: Betablocker, Dorzolamid, Pilocarpin (nach IOD-Senkung). Systemisch: Acetazolamid (Tabletten/IV), ggf. Osmotherapie (Mannitol). Chirurgisch: Periphere Iridotomie (Laser), ggf. Katarakt-OP.",
+    "wissenswertes": "Pilocarpin wird initial kontraindiziert (verengt die Pupille und macht den Winkel noch enger). Bei Übelkeit/Erbrechen immer an Glaukomanfall denken (DD: Magen-Darm-Infekt)."
+  },
+  {
+    "kategorie": "Glaukom",
+    "begriff": "Pseudoexfoliationsglaukom (PEX)",
+    "definition": "Sekundärglaukom durch Ablagerung von Pseudoexfoliationsmaterial (amorphe Proteine) auf Linsenoberfläche, Iris und Trabekelwerk. Häufigste sekundäre Glaukomform.",
+    "diagnose": "Spaltlampe: Weißliche, schuppige Ablagerungen am Linsenrand und Pupillensaum. Kammerwinkel: Trabekelwerk oft stark pigmentiert. Hohes Risiko für Miosis und Zonulolyse.",
+    "therapie": "IOD-Senkung (Prostaglandine, Betablocker). Chirurgisch: Hohes Risiko für Komplikationen bei Katarakt-OP (Zonulainstabilität!), daher oft Kombi-Eingriff (Katarakt + Trabekulektomie).",
+    "wissenswertes": "Systemische Assoziationen: Kardiovaskuläre Erkrankungen, Höhenexposition. Die Katarakt-OP beim PEX-Patienten ist anspruchsvoll (Kapselspannring oft notwendig)."
+  },
+  {
+    "kategorie": "Linse",
+    "begriff": "Katarakt (Grauer Star)",
+    "definition": "Trübung der Augenlinse, meist altersbedingt (senile Katarakt). Führt zu langsam progredientem Sehverlust.",
+    "diagnose": "Symptome: Schleier sehen, Blendungsempfindlichkeit, Farbentsättigung, monokulare Doppelbilder. Spaltlampe: Linsentrübung sichtbar. Einteilung nach LOCS (nukleär, kortikal, subkapsulär).",
+    "therapie": "Kausale Therapie: Katarakt-Operation mit Linsenimplantation (IOL). Standard: Phakoemulsifikation. Bei Reife: Intrakapsuläre oder extrakapsuläre Kataraktextraktion (ECCE).",
+    "wissenswertes": "Weltweit häufigste Ursache für reversible Blindheit. Bei plötzlicher Sehverschlechterung nach Katarakt-OP an Endophthalmitis oder Makulaödem (Irvine-Gass) denken."
+  },
+  {
+    "kategorie": "Linse",
+    "begriff": "Angeborene Katarakt",
+    "definition": "Linsentrübung, die bereits bei Geburt oder im frühen Kindesalter vorliegt. Isoliert oder im Rahmen von Syndromen.",
+    "diagnose": "Leukokorie (weiße Pupille), Strabismus, Nystagmus. Rotes Reflex fehlt (Brückner-Test).",
+    "therapie": "Frühzeitige OP (innerhalb der ersten 6-8 Wochen bei einseitiger, 8-10 Wochen bei beidseitiger Katarakt), um Amblyopie zu vermeiden. IOL-Implantation wird diskutiert.",
+    "wissenswertes": "Wichtigste Differentialdiagnose bei Leukokorie: Retinoblastom (dringend ausschließen!). Angeborene Röteln (Gregg-Syndrom) sind eine klassische Ursache. Okklusionstherapie postoperativ entscheidend."
+  },
+  {
+    "kategorie": "Hornhaut",
+    "begriff": "Keratokonus",
+    "definition": "Nicht-entzündliche, progrediente Verdünnung und Vorwölbung der Hornhaut (Ektasie). Meist bilateral, beginnt in der Pubertät.",
+    "diagnose": "Munter-Reflex (Skischatten). Spaltlampe: Vogt-Striae, Fleischer-Ring, unregelmäßiger Astigmatismus. Topographie: Steile Hornhautkurve, irregulärer Astigmatismus. Pachymetrie: Verdünnung.",
+    "therapie": "Brille in frühen Stadien. Rigide Kontaktlinsen (RGP) bei irregulärem Astigmatismus. Bei Progression: Cornea Cross-Linking (CXL). Bei fortgeschrittenem Keratokonus: Keratoplastik (DALK oder perforierende KP).",
+    "wissenswertes": "Risikofaktor: Heftiges Augenreiben. Assoziation mit Down-Syndrom, Leber'scher Heredoataxie, Marfan-Syndrom. CXL verhindert die Progression, verbessert aber nicht die Sehschärfe."
+  },
+  {
+    "kategorie": "Hornhaut",
+    "begriff": "Herpes-simplex-Keratitis",
+    "definition": "Infektion der Hornhaut durch das Herpes-simplex-Virus (HSV-1). Rezidive sind häufig (Trigeminus-Ganglion als Reservoir).",
+    "diagnose": "Epitheliale Keratitis: Dendritica (baumartige Verzweigung). Stromale Keratitis: Immunologische Reaktion, Hornhauttrübung, tiefe Gefäße (Ghost-Vessels).",
+    "therapie": "Epithelial: Topische Virostatika (Aciclovir-Augensalbe) oder mechanisches Debridement. Stromal: Topische Kortikosteroide + systemische Virostatika (Aciclovir oral). KEINE Kortikosteroide ohne Virostatikum bei epithelialer Form!",
+    "wissenswertes": "Kortikosteroide können bei epithelialer Keratitis eine Perforation verursachen. Bei häufigen Rezidiven: Orale Aciclovir-Prophylaxe."
+  },
+  {
+    "kategorie": "Uveitis",
+    "begriff": "Uveitis anterior (Iritis/Iridozyklitis)",
+    "definition": "Entzündung der Iris und des Ziliarkörpers. Häufigste Form der Uveitis. Assoziation mit HLA-B27 (Spondylitis ankylosans).",
+    "diagnose": "Symptome: Schmerzen, Photophobie, Tränenfluss, Sehverschlechterung. Klinik: Ziliare Injektion, Zellen und Flare in der Vorderkammer (Spaltlampe), Hypopyon, Miosis, hintere Synechien.",
+    "therapie": "Topische Kortikosteroide (Prednisolonacetat). Zykloplegika (Atropin) zur Schmerzlinderung und Verhinderung von Synechien. Systemische Therapie (Methotrexat) bei schweren/chronischen Verläufen.",
+    "wissenswertes": "Häufigste Komplikation: Hintere Synechien, Sekundärglaukom, Katarakt, Makulaödem. HLA-B27-assoziierte Uveitis ist oft einseitig und rezidivierend."
+  },
+  {
+    "kategorie": "Uveitis",
+    "begriff": "Uveitis intermedia (Pars planitis)",
+    "definition": "Entzündung des Glaskörpers und der Pars plana. Häufig bei Kindern/Jugendlichen. Meist idiopathisch.",
+    "diagnose": "Symptome: Schwebeteilchen, verschwommenes Sehen, meist schmerzfrei. Klinik: Snowbanking (weiße Ablagerungen über der Pars plana), Glaskörperzellen, Makulaödem.",
+    "therapie": "Kortikosteroide (periokulär, intravitreal, systemisch). Immunsuppressiva (Methotrexat) bei chronischem Verlauf. Ggf. Pars-plana-Vitrektomie bei therapierefraktärem Verlauf.",
+    "wissenswertes": "Oft beidseitig. Muss von einer intermediären Uveitis bei Sarkoidose (DD: Röntgen-Thorax) und MS abgegrenzt werden. Snowbanking ist der Namensgeber."
+  }
+]
