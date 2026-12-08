@@ -5,7 +5,7 @@
         android:allowBackup="true"
         android:label="Augenkarten"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:theme="@style/Theme.Augenkarten">
         
         <activity
             android:name=".MainActivity"
