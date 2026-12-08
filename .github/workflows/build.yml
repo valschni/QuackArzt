@@ -22,15 +22,6 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Setup Gradle Wrapper
-        run: |
-          mkdir -p gradle/wrapper
-          cp gradle-wrapper.properties gradle/wrapper/gradle-wrapper.properties
-          gradle wrapper --gradle-version 8.1
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
-
       - name: Copy files into Android structure
         run: |
           mkdir -p app/src/main/java/com/example/augenkarten
@@ -44,6 +35,15 @@ jobs:
           
           echo "<resources><string name=\"app_name\">Augenkarten</string></resources>" > app/src/main/res/values/strings.xml
 
+      - name: Setup Gradle Wrapper
+        run: |
+          mkdir -p gradle/wrapper
+          cp gradle-wrapper.properties gradle/wrapper/gradle-wrapper.properties
+          gradle wrapper --gradle-version 8.1
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon
 
@@ -51,4 +51,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Augenkarten-Debug
-          path: app/build/outputs/apk/deb ug/*.apk
+          path: app/build/outputs/apk/de bug/*.apk
