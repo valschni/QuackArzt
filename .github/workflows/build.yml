@@ -38,6 +38,7 @@ jobs:
           cp cards.json app/src/main/assets/cards.json
           
           echo "<resources><string name=\"app_name\">Augenkarten</string></resources>" > app/src/main/res/values/strings.xml
+          echo '<resources><style name="Theme.Augenkarten" parent="Theme.Material3.DayNight.NoActionBar" /></resources>' > app/src/main/res/values/themes.xml
 
       - name: Setup Gradle 8.1
         uses: gradle/actions/setup-gradle@v3
