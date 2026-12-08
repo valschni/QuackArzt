@@ -29,17 +29,19 @@ jobs:
         run: |
           mkdir -p app/src/main/java/com/example/augenkarten
           mkdir -p app/src/main/res/values
-          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          mkdir -p app/src/main/assets
           
-          # Kopiere unsere flachen Dateien in die richtige Struktur
+          # Code und Manifest
           cp MainActivity.kt app/src/main/java/com/example/augenkarten/MainActivity.kt
           cp AndroidManifest.xml app/src/main/
           cp build.gradle.kts app/
           cp settings.gradle.kts .
           cp gradle.properties .
           
-          # Erstelle einen leeren res/values Ordner, falls benötigt
-          touch app/src/main/res/values/strings.xml
+          # Die JSON-Datei in den Assets-Ordner (damit die App sie lesen kann)
+          cp cards.json app/src/main/assets/cards.json
+          
+          # String-Ressource
           echo "<resources><string name=\"app_name\">Augenkarten</string></resources>" > app/src/main/res/values/strings.xml
 
       - name: Build Debug APK
