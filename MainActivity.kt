@@ -1,6 +1,9 @@
 package com.example.augenkarten
 
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
@@ -78,7 +81,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadDefaultData() {
         try {
-            // Liest die mitgelieferte cards.json aus dem assets-Ordner (bzw. Root beim Build)
             val jsonStr = assets.open("cards.json").bufferedReader().use { it.readText() }
             val jsonArray = JSONArray(jsonStr)
             for (i in 0 until jsonArray.length()) {
@@ -94,7 +96,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 )
             }
-            saveData() // Direkt in den internen Speicher kopieren
+            saveData()
         } catch (e: Exception) {
             e.printStackTrace()
             Toast.makeText(this, "Fehler beim Laden der Startkarten.", Toast.LENGTH_LONG).show()
@@ -133,21 +135,38 @@ class MainActivity : AppCompatActivity() {
             textSize = 24f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 40)
+            setPadding(0, 0, 0, 20)
         }
         mainLayout.addView(title)
 
-        // Zufallsmodus Button ganz oben
+        // Buttons-Reihe
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            weightSum = 2f
+        }
+        
         val btnRandom = Button(this).apply {
-            text = "Zufallsmodus (Alle Karten)"
+            text = "Zufall (Alle)"
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.parseColor("#BB86FC"))
-            textSize = 16f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { startLearning("ALLE") }
         }
-        val lpRandom = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        lpRandom.setMargins(0, 0, 0, 40)
-        mainLayout.addView(btnRandom, lpRandom)
+        
+        val btnPrompt = Button(this).apply {
+            text = "KI-Prompt"
+            setTextColor(Color.BLACK)
+            setBackgroundColor(Color.parseColor("#03DAC5"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showPromptGenerator() }
+        }
+
+        btnRow.addView(btnRandom)
+        btnRow.addView(btnPrompt)
+        
+        val lpRow = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        lpRow.setMargins(0, 0, 0, 30)
+        mainLayout.addView(btnRow, lpRow)
 
         val categories = allCards.map { it.kategorie }.distinct().sorted()
         val scrollView = ScrollView(this)
@@ -170,17 +189,137 @@ class MainActivity : AppCompatActivity() {
         }
         mainLayout.addView(scrollView)
 
+        // Unterer Bereich: Import & Verwaltung
+        val bottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            weightSum = 2f
+        }
+        
         val btnImport = Button(this).apply {
-            text = "Neue Karten importieren"
+            text = "Importieren"
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.parseColor("#03DAC5"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { showImportDialog() }
         }
-        val lpImport = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        lpImport.setMargins(0, 30, 0, 0)
-        mainLayout.addView(btnImport, lpImport)
+        
+        val btnManage = Button(this).apply {
+            text = "Verwalten"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#CF6679"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showManageDialog() }
+        }
+
+        bottomRow.addView(btnImport)
+        bottomRow.addView(btnManage)
+        
+        val lpBottom = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        lpBottom.setMargins(0, 30, 0, 0)
+        mainLayout.addView(bottomRow, lpBottom)
 
         setContentView(mainLayout)
+    }
+
+    // --- UI: PROMPT GENERATOR ---
+
+    private fun showPromptGenerator() {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(30, 30, 30, 30)
+        }
+
+        val inputTopic = EditText(this).apply {
+            hint = "Thema (z.B. Glaukom, Netzhaut, Optik)"
+            setTextColor(Color.BLACK)
+            setHintTextColor(Color.GRAY)
+        }
+        val inputCount = EditText(this).apply {
+            hint = "Anzahl (z.B. 10)"
+            setTextColor(Color.BLACK)
+            setHintTextColor(Color.GRAY)
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+
+        layout.addView(TextView(this).apply { text = "Thema:"; setTextColor(Color.BLACK) })
+        layout.addView(inputTopic)
+        layout.addView(TextView(this).apply { text = "\nAnzahl:"; setTextColor(Color.BLACK) })
+        layout.addView(inputCount)
+
+        AlertDialog.Builder(this)
+            .setTitle("KI-Prompt kopieren")
+            .setView(layout)
+            .setPositiveButton("Kopieren") { _, _ ->
+                val topic = inputTopic.text.toString().ifBlank { "Augenheilkunde" }
+                val count = inputCount.text.toString().ifBlank { "10" }
+                copyPromptToClipboard(topic, count)
+            }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
+
+    private fun copyPromptToClipboard(topic: String, count: String) {
+        val promptText = """
+Rolle: Du bist ein erfahrener Ophthalmologe und Prüfer für die deutsche Facharztprüfung Augenheilkunde. Deine Aufgabe ist es, hochwertige, prüfungsrelevante Lernkarten zu erstellen.
+
+Kontext: Ich lerne für die deutsche Facharztprüfung. Meine App importiert Textblöcke im unten stehenden Format. Bitte liefere die Karten im exakten Format, damit der Import fehlerfrei funktioniert.
+
+Format (strikt einhalten):
+KATEGORIE: $topic
+BEGRIFF: [Krankheitsbild / Thema / Fachbegriff]
+DEFINITION: [Präzise, 1-2 Sätze. Was ist es?]
+DIAGNOSE: [Klinik, wegweisende Befunde, apparative Diagnostik. Was ist der Goldstandard?]
+THERAPIE: [Stufentherapie, Medikamente mit Wirkstoffnamen, OP-Verfahren. Was ist 1. Wahl?]
+WISSENSWERTES: [Prüfungsklassiker, typische Fallstricke, Assoziationen, DD, Zahlen/Fakten]
+---
+
+Regeln für die Inhalte (sehr wichtig):
+1. Deutscher Standard: Orientierung an AWMF-Leitlinien, DOG-Empfehlungen und dem Kanski. Keine US-spezifischen Dosierungen oder nicht in Deutschland zugelassenen Medikamente.
+2. Prüfungsfokus: Schreibe keine langen Romane. Jeder Stichpunkt soll sofort hängen bleiben. Nutze Signalwörter ("1. Wahl", "Goldstandard", "Notfall", "Kontraindiziert").
+3. Keine Füllwörter: Weglassen von Floskeln wie "Es ist wichtig zu wissen, dass...". Direkt auf den Punkt.
+4. Relevante Felder: Bei Themen, bei denen ein Feld keinen Sinn macht (z.B. Diagnose/Therapie bei Anatomie oder Optik), lass das Feld einfach weg oder fülle es kreativ sinnvoll.
+5. Zahlen & Fakten: Nenne konkrete Zahlen (z.B. "IOD-Ziel: 20-30% Senkung", "CDR > 0.5"), da diese oft geprüft werden.
+6. Kartenanzahl: $count Karten zum Thema $topic.
+7. Keine Duplikate: Ich habe bereits Karten zu diesem Thema. Bitte erstelle nur neue, bisher unbekannte Karten.
+
+Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung, keine Erklärung, keine Formatierung mit Markdown-Codeblöcken (```), damit ich direkt kopieren kann.
+        """.trimIndent()
+
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = ClipData.newPlainText("KI-Prompt", promptText)
+        clipboard.setPrimaryClip(clip)
+
+        Toast.makeText(this, "Prompt in Zwischenablage kopiert!\nFüge ihn jetzt im Chat ein.", Toast.LENGTH_LONG).show()
+    }
+
+    // --- UI: VERWALTEN (LÖSCHEN) ---
+
+    private fun showManageDialog() {
+        val categories = allCards.map { it.kategorie }.distinct().sorted()
+        val builder = AlertDialog.Builder(this)
+        builder.setTitle("Kategorie verwalten / löschen")
+        
+        val items = categories.map { cat ->
+            val count = allCards.count { it.kategorie == cat }
+            "$cat ($count Karten)"
+        }.toTypedArray()
+
+        builder.setItems(items) { _, which ->
+            val selectedCat = categories[which]
+            AlertDialog.Builder(this)
+                .setTitle("Löschen bestätigen")
+                .setMessage("Möchtest du wirklich ALLE Karten der Kategorie '$selectedCat' löschen? Das kann nicht rückgängig gemacht werden.")
+                .setPositiveButton("Ja, löschen") { _, _ ->
+                    allCards.removeAll { it.kategorie == selectedCat }
+                    saveData()
+                    Toast.makeText(this, "Kategorie '$selectedCat' gelöscht.", Toast.LENGTH_SHORT).show()
+                    showCategoryScreen()
+                }
+                .setNegativeButton("Abbrechen", null)
+                .show()
+        }
+        builder.setNegativeButton("Schließen", null)
+        builder.show()
     }
 
     // --- UI: LERNMODUS ---
@@ -238,7 +377,6 @@ class MainActivity : AppCompatActivity() {
 
         val currentCard = currentDeck[currentIndex]
 
-        // VORDERSEITE
         cardFrontView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#1E1E1E"))
@@ -252,7 +390,6 @@ class MainActivity : AppCompatActivity() {
         cardFrontView.addView(tvBegriff)
         cardFrontView.addView(tvHint)
 
-        // RÜCKSEITE
         cardBackView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#1E1E1E"))
@@ -283,7 +420,6 @@ class MainActivity : AppCompatActivity() {
         cardContainer.addView(cardBackView)
         learningLayout.addView(cardContainer)
 
-        // BOTTOM BUTTONS (Gewusst / Nicht gewusst)
         val bottomLayout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
@@ -374,7 +510,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun parseAndSaveImport(text: String) {
         val blocks = text.split("---")
-        var count = 0
+        var added = 0
+        var updated = 0
         for (block in blocks) {
             val lines = block.trim().lines()
             var kat = ""
@@ -407,15 +544,16 @@ class MainActivity : AppCompatActivity() {
                     existing.diagnose = diag
                     existing.therapie = ther
                     existing.wissenswertes = wiss
+                    updated++
                 } else {
                     allCards.add(Flashcard(kat, beg, def, diag, ther, wiss))
+                    added++
                 }
-                count++
             }
         }
-        if (count > 0) {
+        if (added > 0 || updated > 0) {
             saveData()
-            Toast.makeText(this, "$count Karten importiert/aktualisiert!", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "$added neu, $updated aktualisiert", Toast.LENGTH_LONG).show()
             showCategoryScreen()
         } else {
             Toast.makeText(this, "Format nicht erkannt. Prüfe die Schlüsselwörter.", Toast.LENGTH_LONG).show()
