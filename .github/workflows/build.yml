@@ -22,15 +22,18 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # ZUERST die Dateien kopieren, damit Gradle sie findet
       - name: Copy files into Android structure
         run: |
           mkdir -p app/src/main/java/com/example/augenkarten
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/assets
+          mkdir -p src/main
+          
+          # Manifest an BEIDEN Orten ablegen
+          cp AndroidManifest.xml app/src/main/AndroidManifest.xml
+          cp AndroidManifest.xml src/main/AndroidManifest.xml
           
           cp MainActivity.kt app/src/main/java/com/example/augenkarten/MainActivity.kt
-          cp AndroidManifest.xml app/src/main/AndroidManifest.xml
           cp build.gradle.kts app/build.gradle.kts
           cp cards.json app/src/main/assets/cards.json
           
@@ -48,4 +51,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Augenkarten-Debug
-          path: app/build/outputs/apk/debu g/*.apk
+          path: app/build/outputs/apk/debug/*.apk
