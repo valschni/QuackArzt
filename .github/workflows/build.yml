@@ -22,6 +22,12 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Setup Gradle Wrapper
+        run: |
+          mkdir -p gradle/wrapper
+          cp gradle-wrapper.properties gradle/wrapper/gradle-wrapper.properties
+          gradle wrapper --gradle-version 8.1
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
 
@@ -31,19 +37,15 @@ jobs:
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/assets
           
-          # Code und Manifest
           cp MainActivity.kt app/src/main/java/com/example/augenkarten/MainActivity.kt
           cp AndroidManifest.xml app/src/main/
           cp build.gradle.kts app/
-          
-          # Die JSON-Datei in den Assets-Ordner (damit die App sie lesen kann)
           cp cards.json app/src/main/assets/cards.json
           
-          # String-Ressource
           echo "<resources><string name=\"app_name\">Augenkarten</string></resources>" > app/src/main/res/values/strings.xml
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+        run: ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
