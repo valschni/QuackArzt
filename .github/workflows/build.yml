@@ -35,20 +35,16 @@ jobs:
           
           echo "<resources><string name=\"app_name\">Augenkarten</string></resources>" > app/src/main/res/values/strings.xml
 
-      - name: Setup Gradle Wrapper
-        run: |
-          mkdir -p gradle/wrapper
-          cp gradle-wrapper.properties gradle/wrapper/gradle-wrapper.properties
-          gradle wrapper --gradle-version 8.1
-
-      - name: Setup Gradle
+      - name: Setup Gradle 8.1
         uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.1'
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Augenkarten-Debug
-          path: app/build/outputs/apk/de bug/*.apk
+          path: app/build/outputs/apk/deb ug/*.apk
