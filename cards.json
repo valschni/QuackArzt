@@ -1,6 +1,7 @@
 [
   {
     "kategorie": "Netzhaut",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Morbus Stargardt",
     "definition": "Hereditäre Makuladystrophie mit Beginn in der Kindheit/Jugend. Häufigste juvenile Makuladegeneration. Meist autosomal-rezessiv (ABCA4-Gen).",
     "diagnose": "Funduskopie: gelbliche Flecken (Fundus flavimaculatus), zentrale Areale. Später 'Kupfermünzen'-Aspekt der Makula. Fluoreszenzangiographie: 'Dark choroid'. OCT: Verlust der äußeren Netzhautschichten. ERG oft normal.",
@@ -9,6 +10,7 @@
   },
   {
     "kategorie": "Netzhaut",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Diabetische Retinopathie (DR)",
     "definition": "Mikrovaskuläre Komplikation des Diabetes mellitus. Einteilung in nicht-proliferative DR (NPDR) und proliferative DR (PDR).",
     "diagnose": "NPDR: Mikroaneurysmen, harte Exsudate, Punkt- und Fleckblutungen, Cotton-Wool-Spots. PDR: Neovaskularisationen (NVD, NVE), präretinale/vitreale Blutungen. OCT: Makulaödem (DMÖ).",
@@ -17,6 +19,7 @@
   },
   {
     "kategorie": "Netzhaut",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Altersbedingte Makuladegeneration (AMD)",
     "definition": "Degeneration der Makula (zentrales Sehen) bei über 50-Jährigen. Einteilung in trockene (85%) und feuchte (15%) AMD.",
     "diagnose": "Trockene AMD: Drusen, geographische Atrophie (GA). Feuchte AMD: Choroidale Neovaskularisation (CNV), subretinale Flüssigkeit, Blutungen. OCT und Fluoreszenzangiographie sind diagnostisch entscheidend.",
@@ -25,6 +28,7 @@
   },
   {
     "kategorie": "Netzhaut",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Retinitis pigmentosa (RP)",
     "definition": "Heterogene Gruppe erblicher Netzhautdystrophien mit primärem Verlust der Stäbchen (Nachtblindheit). Meist autosomal-rezessiv, -dominant oder X-chromosomal.",
     "diagnose": "Trias: Knochenbälkchenartige Pigmentierungen, Gefäßverengung, blasse Papille. Klinisch: Nachtblindheit, Gesichtsfeldeinschränkung (Tunnelblick), ERG stark reduziert/erloschen.",
@@ -33,6 +37,7 @@
   },
   {
     "kategorie": "Glaukom",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Primäres Offenwinkelglaukom (POWG)",
     "definition": "Chronische, progrediente Optikusneuropathie mit typischen Gesichtsfeldausfällen. Der Augeninnendruck (IOD) ist der Hauptrisikofaktor, aber nicht zwingend erhöht.",
     "diagnose": "Offener Kammerwinkel in der Gonioskopie. Papille: Cup-Disc-Ratio (CDR) > 0.5 oder Asymmetrie > 0.2, Randsaumausdünnung, RNFL-Defekte (OCT). Gesichtsfeld: Bjerrum-Skotom, nasale Stufe.",
@@ -41,6 +46,7 @@
   },
   {
     "kategorie": "Glaukom",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Akuter Glaukomanfall",
     "definition": "Notfall mit massivem IOD-Anstieg bei engem Kammerwinkel (flache Vorderkammer, kurze Bulbuslänge).",
     "diagnose": "Symptome: Starke Augenschmerzen, Kopfschmerzen, Übelkeit/Erbrechen, Sehverschlechterung (Nebel), Halos. Klinik: Gerötetes Auge, steinharter Bulbus (IOD oft > 40 mmHg), mittelweite, lichtstarre Pupille, Hornhautödem.",
@@ -49,6 +55,7 @@
   },
   {
     "kategorie": "Glaukom",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Pseudoexfoliationsglaukom (PEX)",
     "definition": "Sekundärglaukom durch Ablagerung von Pseudoexfoliationsmaterial (amorphe Proteine) auf Linsenoberfläche, Iris und Trabekelwerk. Häufigste sekundäre Glaukomform.",
     "diagnose": "Spaltlampe: Weißliche, schuppige Ablagerungen am Linsenrand und Pupillensaum. Kammerwinkel: Trabekelwerk oft stark pigmentiert. Hohes Risiko für Miosis und Zonulolyse.",
@@ -57,6 +64,7 @@
   },
   {
     "kategorie": "Linse",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Katarakt (Grauer Star)",
     "definition": "Trübung der Augenlinse, meist altersbedingt (senile Katarakt). Führt zu langsam progredientem Sehverlust.",
     "diagnose": "Symptome: Schleier sehen, Blendungsempfindlichkeit, Farbentsättigung, monokulare Doppelbilder. Spaltlampe: Linsentrübung sichtbar. Einteilung nach LOCS (nukleär, kortikal, subkapsulär).",
@@ -65,6 +73,7 @@
   },
   {
     "kategorie": "Linse",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Angeborene Katarakt",
     "definition": "Linsentrübung, die bereits bei Geburt oder im frühen Kindesalter vorliegt. Isoliert oder im Rahmen von Syndromen.",
     "diagnose": "Leukokorie (weiße Pupille), Strabismus, Nystagmus. Rotes Reflex fehlt (Brückner-Test).",
@@ -73,6 +82,7 @@
   },
   {
     "kategorie": "Hornhaut",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Keratokonus",
     "definition": "Nicht-entzündliche, progrediente Verdünnung und Vorwölbung der Hornhaut (Ektasie). Meist bilateral, beginnt in der Pubertät.",
     "diagnose": "Munter-Reflex (Skischatten). Spaltlampe: Vogt-Striae, Fleischer-Ring, unregelmäßiger Astigmatismus. Topographie: Steile Hornhautkurve, irregulärer Astigmatismus. Pachymetrie: Verdünnung.",
@@ -81,6 +91,7 @@
   },
   {
     "kategorie": "Hornhaut",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Herpes-simplex-Keratitis",
     "definition": "Infektion der Hornhaut durch das Herpes-simplex-Virus (HSV-1). Rezidive sind häufig (Trigeminus-Ganglion als Reservoir).",
     "diagnose": "Epitheliale Keratitis: Dendritica (baumartige Verzweigung). Stromale Keratitis: Immunologische Reaktion, Hornhauttrübung, tiefe Gefäße (Ghost-Vessels).",
@@ -89,6 +100,7 @@
   },
   {
     "kategorie": "Uveitis",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Uveitis anterior (Iritis/Iridozyklitis)",
     "definition": "Entzündung der Iris und des Ziliarkörpers. Häufigste Form der Uveitis. Assoziation mit HLA-B27 (Spondylitis ankylosans).",
     "diagnose": "Symptome: Schmerzen, Photophobie, Tränenfluss, Sehverschlechterung. Klinik: Ziliare Injektion, Zellen und Flare in der Vorderkammer (Spaltlampe), Hypopyon, Miosis, hintere Synechien.",
@@ -97,6 +109,7 @@
   },
   {
     "kategorie": "Uveitis",
+    "unterkategorie": "Krankheitsbilder",
     "begriff": "Uveitis intermedia (Pars planitis)",
     "definition": "Entzündung des Glaskörpers und der Pars plana. Häufig bei Kindern/Jugendlichen. Meist idiopathisch.",
     "diagnose": "Symptome: Schwebeteilchen, verschwommenes Sehen, meist schmerzfrei. Klinik: Snowbanking (weiße Ablagerungen über der Pars plana), Glaskörperzellen, Makulaödem.",
