@@ -27,7 +27,7 @@ jobs:
           mkdir -p app/src/main/java/com/example/augenkarten
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/assets
-          mkdir -p src/main
+          mkdir -p src/main/res/values
           
           # Manifest an BEIDEN Orten ablegen
           cp AndroidManifest.xml app/src/main/AndroidManifest.xml
@@ -39,6 +39,8 @@ jobs:
           
           echo "<resources><string name=\"app_name\">Augenkarten</string></resources>" > app/src/main/res/values/strings.xml
           echo '<resources><style name="Theme.Augenkarten" parent="Theme.Material3.DayNight.NoActionBar" /></resources>' > app/src/main/res/values/themes.xml
+          cp app/src/main/res/values/themes.xml src/main/res/values/themes.xml
+          cp app/src/main/res/values/strings.xml src/main/res/values/strings.xml
 
       - name: Setup Gradle 8.1
         uses: gradle/actions/setup-gradle@v3
