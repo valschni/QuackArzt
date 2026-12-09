@@ -47,6 +47,8 @@ data class Flashcard(
     var unterkategorie: String = ""
 )
 
+data class MenuItem(val label: String, val kind: Int, val action: () -> Unit)
+
 class MainActivity : AppCompatActivity() {
 
     private val fileName = "augenkarten_data.json"
@@ -62,6 +64,14 @@ class MainActivity : AppCompatActivity() {
     private var screen = 0
     private var swipeEnabled = false
     private var gestureDetector: GestureDetector? = null
+
+    // Aufgeklappte Kategorien, zusätzlich angelegte (leere) Kategorien/Unterkategorien
+    private val expandedCats = mutableSetOf<String>()
+    private var extraCats = mutableSetOf<String>()
+    private var extraSubs = mutableSetOf<String>()
+    private val sep = "\u0001"
+    private var subScreenCat = ""
+    private var learnFromList = false
 
     // Standard-Unterkategorien (für alle Kategorien gleich)
     private val standardSubs = listOf(
@@ -102,6 +112,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         loadData()
+        loadMeta()
 
         gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
@@ -240,7 +251,7 @@ class MainActivity : AppCompatActivity() {
         return tv
     }
 
-    private fun listRow(title: String, subtitle: String, dim: Boolean, onClick: () -> Unit): LinearLayout {
+    private fun listRow(title: String, subtitle: String, dim: Boolean, onLong: (() -> Unit)? = null, onClick: () -> Unit): LinearLayout {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
@@ -253,21 +264,37 @@ class MainActivity : AppCompatActivity() {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.addView(label(title, 17f, cText, true))
-        val sub = label(subtitle, 13f, cTextDim)
-        sub.setPadding(0, dp(3), 0, 0)
-        col.addView(sub)
+        val subtitleView = label(subtitle, 13f, cTextDim)
+        subtitleView.setPadding(0, dp(3), 0, 0)
+        col.addView(subtitleView)
         row.addView(col, LinearLayout.LayoutParams(0, wc, 1f))
 
         row.addView(label("›", 26f, cPrimaryLight))
         row.setOnClickListener { onClick() }
+        if (onLong != null) {
+            row.setOnLongClickListener {
+                onLong.invoke()
+                true
+            }
+        }
         return row
     }
 
     private fun Flashcard.subName(): String = if (unterkategorie.isBlank()) "Allgemein" else unterkategorie
 
+    private fun allCategories(): List<String> {
+        return (allCards.map { it.kategorie } + extraCats).filter { it.isNotBlank() }.distinct().sorted()
+    }
+
+    private fun normalizeCategory(cat: String): String {
+        val c = cat.trim()
+        return allCategories().firstOrNull { it.equals(c, ignoreCase = true) } ?: c
+    }
+
     private fun subsFor(cat: String): List<String> {
-        val used = allCards.filter { it.kategorie == cat }.map { it.subName() }.distinct()
-        val extra = used.filter { it !in standardSubs }.sorted()
+        val used = allCards.filter { it.kategorie == cat }.map { it.subName() }
+        val added = extraSubs.filter { it.startsWith(cat + sep) }.map { it.substringAfter(sep) }
+        val extra = (used + added).distinct().filter { it !in standardSubs }.sorted()
         return standardSubs + extra
     }
 
@@ -297,6 +324,20 @@ class MainActivity : AppCompatActivity() {
     // ---------------------------------------------------------------
     // Daten laden / speichern
     // ---------------------------------------------------------------
+
+    private fun loadMeta() {
+        val prefs = getSharedPreferences("quackmed_meta", Context.MODE_PRIVATE)
+        extraCats = (prefs.getStringSet("extraCats", null) ?: emptySet<String>()).toMutableSet()
+        extraSubs = (prefs.getStringSet("extraSubs", null) ?: emptySet<String>()).toMutableSet()
+    }
+
+    private fun saveMeta() {
+        val prefs = getSharedPreferences("quackmed_meta", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putStringSet("extraCats", extraCats.toSet())
+            .putStringSet("extraSubs", extraSubs.toSet())
+            .apply()
+    }
 
     private fun cardFromJson(obj: JSONObject, withProgress: Boolean): Flashcard {
         return Flashcard(
@@ -483,9 +524,13 @@ class MainActivity : AppCompatActivity() {
         row1.orientation = LinearLayout.HORIZONTAL
         row1.addView(makeButton("Zufall (Alle)", kPrimary) { startLearning("ALLE", null) }, lp(0, wc, 1f, 0, 0, 6, 0))
         row1.addView(makeButton("KI-Prompt", kSecondary) { showPromptGenerator() }, lp(0, wc, 1f, 6, 0, 0, 0))
-        root.addView(row1, lp(mp, wc, 0f, 0, 0, 0, 16))
+        root.addView(row1, lp(mp, wc, 0f, 0, 0, 0, 12))
 
-        val categories = allCards.map { it.kategorie }.distinct().sorted()
+        val hint = label("Lange drücken: bearbeiten  ·  ›  zeigt die Fragen", 12f, cTextFaint)
+        hint.setPadding(dp(2), 0, 0, dp(8))
+        root.addView(hint)
+
+        val categories = allCategories()
         val scroll = ScrollView(this)
         scroll.isVerticalScrollBarEnabled = false
         val list = LinearLayout(this)
@@ -493,26 +538,353 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(list)
 
         if (categories.isEmpty()) {
-            list.addView(messageView("Noch keine Karten vorhanden. Importiere Karten oder erstelle mit dem KI-Prompt neue."))
+            list.addView(messageView("Noch keine Karten vorhanden. Importiere Karten, erstelle mit dem KI-Prompt neue oder lege mit + Neu etwas an."))
         }
         for (cat in categories) {
-            val cards = allCards.filter { it.kategorie == cat }
-            val known = cards.count { it.gewusst }
-            list.addView(
-                listRow(cat, "${cards.size} Karten · $known gewusst", false) { showSubScreen(cat) },
-                lp(mp, wc, 0f, 0, 0, 0, 10)
-            )
+            list.addView(categoryBlock(cat), lp(mp, wc, 0f, 0, 0, 0, 10))
         }
         root.addView(scroll, lp(mp, 0, 1f))
 
         val bottom = LinearLayout(this)
         bottom.orientation = LinearLayout.HORIZONTAL
-        bottom.addView(makeButton("Importieren", kSecondary) { showImportDialog() }, lp(0, wc, 1f, 0, 0, 5, 0))
+        bottom.addView(makeButton("Import", kSecondary) { showImportDialog() }, lp(0, wc, 1f, 0, 0, 5, 0))
         bottom.addView(makeButton("Export", kSecondary) { exportCards() }, lp(0, wc, 1f, 5, 0, 5, 0))
-        bottom.addView(makeButton("Verwalten", kDangerSoft) { showManageDialog() }, lp(0, wc, 1f, 5, 0, 0, 0))
+        bottom.addView(makeButton("+ Neu", kSecondary) { showNewMenu() }, lp(0, wc, 1f, 5, 0, 0, 0))
         root.addView(bottom, lp(mp, wc, 0f, 0, 12, 0, 0))
 
         setContentView(root)
+    }
+
+    private fun categoryBlock(cat: String): LinearLayout {
+        val block = LinearLayout(this)
+        block.orientation = LinearLayout.VERTICAL
+        block.background = rounded(cSurface, 16, cStroke, 1)
+
+        val cards = allCards.filter { it.kategorie == cat }
+        val known = cards.count { it.gewusst }
+
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+
+        val left = LinearLayout(this)
+        left.orientation = LinearLayout.VERTICAL
+        left.setPadding(dp(18), dp(16), dp(8), dp(16))
+        left.background = ripple(rounded(Color.TRANSPARENT, 16), 16)
+        left.isClickable = true
+        left.isFocusable = true
+        left.addView(label(cat, 17f, cText, true))
+        val subtitleView = label("${cards.size} Karten · $known gewusst", 13f, cTextDim)
+        subtitleView.setPadding(0, dp(3), 0, 0)
+        left.addView(subtitleView)
+        left.setOnClickListener { showSubScreen(cat) }
+        left.setOnLongClickListener {
+            showCategoryMenu(cat)
+            true
+        }
+        header.addView(left, LinearLayout.LayoutParams(0, wc, 1f))
+
+        val chev = label("›", 28f, cPrimaryLight)
+        chev.gravity = Gravity.CENTER
+        chev.setPadding(dp(18), dp(10), dp(18), dp(10))
+        chev.isClickable = true
+        chev.isFocusable = true
+        chev.background = ripple(rounded(Color.TRANSPARENT, 16), 16)
+        header.addView(chev, LinearLayout.LayoutParams(wc, mp))
+        block.addView(header)
+
+        val panel = LinearLayout(this)
+        panel.orientation = LinearLayout.VERTICAL
+        panel.setPadding(dp(12), 0, dp(12), dp(10))
+        block.addView(panel)
+
+        fun setExpanded(expanded: Boolean, animate: Boolean) {
+            if (expanded) {
+                if (panel.childCount == 0) fillQuestionPanel(panel, cat)
+                panel.visibility = View.VISIBLE
+            } else {
+                panel.visibility = View.GONE
+            }
+            val target = if (expanded) 90f else 0f
+            if (animate) {
+                chev.animate().rotation(target).setDuration(150).start()
+            } else {
+                chev.rotation = target
+            }
+        }
+        chev.setOnClickListener {
+            val nowExpanded = !expandedCats.contains(cat)
+            if (nowExpanded) {
+                expandedCats.add(cat)
+            } else {
+                expandedCats.remove(cat)
+            }
+            setExpanded(nowExpanded, true)
+        }
+        setExpanded(expandedCats.contains(cat), false)
+        return block
+    }
+
+    private fun fillQuestionPanel(panel: LinearLayout, cat: String) {
+        val cards = allCards.filter { it.kategorie == cat }
+        if (cards.isEmpty()) {
+            panel.addView(label("Noch keine Fragen in dieser Kategorie.", 13f, cTextFaint), lp(mp, wc, 0f, 6, 0, 0, 4))
+            return
+        }
+        for (s in subsFor(cat)) {
+            val inSub = cards.filter { it.subName() == s }
+            if (inSub.isEmpty()) continue
+            val h = label(s.uppercase(), 11f, cPrimaryLight, true)
+            h.letterSpacing = 0.06f
+            panel.addView(h, lp(mp, wc, 0f, 6, 10, 0, 4))
+            for (c in inSub) {
+                panel.addView(questionRow(c), lp(mp, wc, 0f, 0, 0, 0, 6))
+            }
+        }
+    }
+
+    private fun questionRow(card: Flashcard): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(12), dp(11), dp(12), dp(11))
+        row.background = ripple(rounded(cSurface2, 12), 12)
+        row.isClickable = true
+        row.isFocusable = true
+        val dot = View(this)
+        val dotColor = if (card.gewusst) cGreen else if (card.nichtGewusst) cRed else cTextFaint
+        dot.background = rounded(dotColor, 4)
+        row.addView(dot, lp(dp(8), dp(8), 0f, 0, 0, 10, 0))
+        row.addView(label(card.begriff, 15f, cTextSoft), LinearLayout.LayoutParams(0, wc, 1f))
+        row.setOnClickListener { startLearningAt(card) }
+        row.setOnLongClickListener {
+            showQuestionMenu(card)
+            true
+        }
+        return row
+    }
+
+    private fun refreshScreen() {
+        when (screen) {
+            1 -> if (allCategories().contains(subScreenCat)) showSubScreen(subScreenCat) else showCategoryScreen()
+            else -> showCategoryScreen()
+        }
+    }
+
+    // ---- Menüs (langes Drücken) ----
+
+    private fun showMenuDialog(title: String, items: List<MenuItem>) {
+        val container = LinearLayout(this)
+        container.orientation = LinearLayout.VERTICAL
+        var dlg: Dialog? = null
+        for (item in items) {
+            container.addView(makeButton(item.label, item.kind) {
+                dlg?.dismiss()
+                item.action()
+            }, lp(mp, wc, 0f, 0, 0, 0, 8))
+        }
+        val scroll = ScrollView(this)
+        scroll.addView(container)
+        dlg = showDialog(title = title, content = scroll, negative = "Schließen", tall = items.size > 6)
+    }
+
+    private fun promptText(title: String, hint: String, initial: String, onOk: (String) -> Unit) {
+        val et = styledEdit(hint, initial, false)
+        val wrap = LinearLayout(this)
+        wrap.orientation = LinearLayout.VERTICAL
+        wrap.addView(et, lp(mp, wc))
+        showDialog(
+            title = title,
+            content = wrap,
+            positive = "OK",
+            onPositive = {
+                val v = et.text.toString().trim()
+                if (v.isEmpty()) {
+                    Toast.makeText(this, "Bitte einen Namen eingeben.", Toast.LENGTH_SHORT).show()
+                    false
+                } else {
+                    onOk(v)
+                    true
+                }
+            }
+        )
+    }
+
+    private fun showNewMenu() {
+        val items = mutableListOf<MenuItem>()
+        items.add(MenuItem("Neue Kategorie", kPrimary) {
+            promptText("Neue Kategorie", "Name", "") { name -> addCategory(name) }
+        })
+        items.add(MenuItem("Neue Karte", kSecondary) {
+            showEditDialog(Flashcard(), true) { refreshScreen() }
+        })
+        showMenuDialog("Neu anlegen", items)
+    }
+
+    private fun showCategoryMenu(cat: String) {
+        val items = mutableListOf<MenuItem>()
+        items.add(MenuItem("Kategorie umbenennen", kSecondary) {
+            promptText("Kategorie umbenennen", "Neuer Name", cat) { newName -> renameCategory(cat, newName) }
+        })
+        items.add(MenuItem("Unterkategorie hinzufügen", kSecondary) {
+            promptText("Neue Unterkategorie in $cat", "Name", "") { name -> addSub(cat, name) }
+        })
+        items.add(MenuItem("Neue Karte in dieser Kategorie", kSecondary) {
+            showEditDialog(Flashcard(kategorie = cat), true) { refreshScreen() }
+        })
+        items.add(MenuItem("Neue Kategorie anlegen", kSecondary) {
+            promptText("Neue Kategorie", "Name", "") { name -> addCategory(name) }
+        })
+        items.add(MenuItem("Kategorie löschen", kDangerSoft) {
+            confirmDeleteGroup(cat, null)
+        })
+        showMenuDialog(cat, items)
+    }
+
+    private fun showSubMenu(cat: String, sub: String) {
+        val n = allCards.count { it.kategorie == cat && it.subName() == sub }
+        val isStandardEmpty = n == 0 && sub in standardSubs
+        val items = mutableListOf<MenuItem>()
+        items.add(MenuItem("Unterkategorie umbenennen", kSecondary) {
+            if (isStandardEmpty) {
+                Toast.makeText(this, "Standard-Unterkategorien ohne Karten lassen sich nicht umbenennen.", Toast.LENGTH_LONG).show()
+            } else {
+                promptText("Unterkategorie umbenennen", "Neuer Name", sub) { newName -> renameSub(cat, sub, newName) }
+            }
+        })
+        items.add(MenuItem("Neue Karte hier anlegen", kSecondary) {
+            val subValue = if (sub == "Allgemein") "" else sub
+            showEditDialog(Flashcard(kategorie = cat, unterkategorie = subValue), true) { refreshScreen() }
+        })
+        items.add(MenuItem("Unterkategorie löschen", kDangerSoft) {
+            if (isStandardEmpty) {
+                Toast.makeText(this, "Standard-Unterkategorien lassen sich nicht löschen.", Toast.LENGTH_LONG).show()
+            } else {
+                confirmDeleteGroup(cat, sub)
+            }
+        })
+        showMenuDialog("$cat › $sub", items)
+    }
+
+    private fun showQuestionMenu(card: Flashcard) {
+        val items = mutableListOf<MenuItem>()
+        items.add(MenuItem("Bearbeiten", kSecondary) {
+            showEditDialog(card, false) { refreshScreen() }
+        })
+        items.add(MenuItem("Anderer Kategorie / Unterkategorie zuordnen", kPrimary) {
+            showMoveDialog(card) { refreshScreen() }
+        })
+        items.add(MenuItem("Löschen", kDangerSoft) {
+            confirmDeleteSimple(card) { refreshScreen() }
+        })
+        showMenuDialog(card.begriff, items)
+    }
+
+    private fun showMoveDialog(card: Flashcard, onDone: () -> Unit) {
+        val items = mutableListOf<MenuItem>()
+        for (cat in allCategories()) {
+            val isCurrent = cat == card.kategorie
+            val text = if (isCurrent) "$cat  (aktuell)" else cat
+            items.add(MenuItem(text, if (isCurrent) kPrimary else kSecondary) {
+                pickSubFor(card, cat, onDone)
+            })
+        }
+        items.add(MenuItem("+ Neue Kategorie …", kGhost) {
+            promptText("Neue Kategorie", "Name", "") { name -> pickSubFor(card, name, onDone) }
+        })
+        showMenuDialog("Zu welcher Kategorie?", items)
+    }
+
+    private fun pickSubFor(card: Flashcard, cat: String, onDone: () -> Unit) {
+        val items = mutableListOf<MenuItem>()
+        for (s in subsFor(cat)) {
+            val isCurrent = cat == card.kategorie && s == card.subName()
+            val text = if (isCurrent) "$s  (aktuell)" else s
+            items.add(MenuItem(text, if (isCurrent) kPrimary else kSecondary) {
+                moveCard(card, cat, s, onDone)
+            })
+        }
+        items.add(MenuItem("+ Neue Unterkategorie …", kGhost) {
+            promptText("Neue Unterkategorie", "Name", "") { name -> moveCard(card, cat, normalizeSub(cat, name), onDone) }
+        })
+        showMenuDialog("Unterkategorie in $cat", items)
+    }
+
+    private fun moveCard(card: Flashcard, cat: String, sub: String, onDone: () -> Unit) {
+        card.kategorie = cat
+        card.unterkategorie = if (sub == "Allgemein") "" else sub
+        saveData()
+        Toast.makeText(this, "Verschoben nach $cat › $sub", Toast.LENGTH_SHORT).show()
+        onDone()
+    }
+
+    private fun confirmDeleteSimple(card: Flashcard, onDone: () -> Unit) {
+        showDialog(
+            title = "Karte löschen?",
+            content = messageView("„${card.begriff}“ wird endgültig gelöscht."),
+            positive = "Löschen",
+            positiveDanger = true,
+            onPositive = {
+                allCards.removeAll { it === card }
+                saveData()
+                onDone()
+                true
+            }
+        )
+    }
+
+    // ---- Kategorien / Unterkategorien verwalten ----
+
+    private fun addCategory(name: String) {
+        if (allCategories().any { it.equals(name, ignoreCase = true) }) {
+            Toast.makeText(this, "Diese Kategorie gibt es schon.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        extraCats.add(name)
+        saveMeta()
+        Toast.makeText(this, "Kategorie angelegt.", Toast.LENGTH_SHORT).show()
+        refreshScreen()
+    }
+
+    private fun addSub(cat: String, name: String) {
+        val n = normalizeSub(cat, name)
+        if (subsFor(cat).any { it.equals(n, ignoreCase = true) }) {
+            Toast.makeText(this, "Diese Unterkategorie gibt es schon.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        extraSubs.add(cat + sep + n)
+        saveMeta()
+        Toast.makeText(this, "Unterkategorie angelegt.", Toast.LENGTH_SHORT).show()
+        refreshScreen()
+    }
+
+    private fun renameCategory(old: String, newName: String) {
+        if (newName == old) return
+        for (c in allCards) {
+            if (c.kategorie == old) c.kategorie = newName
+        }
+        if (extraCats.remove(old)) extraCats.add(newName)
+        val oldKeys = extraSubs.filter { it.startsWith(old + sep) }
+        for (k in oldKeys) {
+            extraSubs.remove(k)
+            extraSubs.add(newName + sep + k.substringAfter(sep))
+        }
+        if (expandedCats.remove(old)) expandedCats.add(newName)
+        saveData()
+        saveMeta()
+        refreshScreen()
+    }
+
+    private fun renameSub(cat: String, old: String, newName: String) {
+        val target = normalizeSub(cat, newName)
+        if (target.isEmpty() || target == old) return
+        for (c in allCards) {
+            if (c.kategorie == cat && c.subName() == old) c.unterkategorie = target
+        }
+        if (extraSubs.remove(cat + sep + old)) extraSubs.add(cat + sep + target)
+        saveData()
+        saveMeta()
+        refreshScreen()
     }
 
     // ---------------------------------------------------------------
@@ -521,6 +893,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSubScreen(cat: String) {
         screen = 1
+        subScreenCat = cat
         swipeEnabled = false
         val root = newRoot()
 
@@ -530,7 +903,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(top, lp(mp, wc, 0f, 0, 0, 0, 6))
 
         root.addView(label(cat, 28f, cText, true))
-        val subHint = label("Wähle eine Unterkategorie", 13f, cTextDim)
+        val subHint = label("Unterkategorie wählen  ·  lange drücken zum Bearbeiten", 13f, cTextDim)
         subHint.setPadding(0, dp(2), 0, dp(16))
         root.addView(subHint)
 
@@ -551,7 +924,7 @@ class MainActivity : AppCompatActivity() {
             val known = cards.count { it.subName() == s && it.gewusst }
             val subtitle = if (n == 0) "Noch keine Karten" else "$n Karten · $known gewusst"
             list.addView(
-                listRow(s, subtitle, n == 0) {
+                listRow(s, subtitle, n == 0, { showSubMenu(cat, s) }) {
                     if (n == 0) {
                         Toast.makeText(this, "Noch keine Karten. Importiere welche oder nutze den KI-Prompt.", Toast.LENGTH_LONG).show()
                     } else {
@@ -572,6 +945,7 @@ class MainActivity : AppCompatActivity() {
     private fun startLearning(category: String, sub: String?) {
         learnCat = category
         learnSub = sub
+        learnFromList = false
         currentDeck = allCards.filter {
             (category == "ALLE" || it.kategorie == category) && (sub == null || it.subName() == sub)
         }.shuffled().toMutableList()
@@ -584,8 +958,26 @@ class MainActivity : AppCompatActivity() {
         showLearningScreen(0, false)
     }
 
+    private fun startLearningAt(card: Flashcard) {
+        val deck = mutableListOf<Flashcard>()
+        for (s in subsFor(card.kategorie)) {
+            deck.addAll(allCards.filter { it.kategorie == card.kategorie && it.subName() == s })
+        }
+        currentDeck = deck
+        currentIndex = deck.indexOfFirst { it === card }.coerceAtLeast(0)
+        learnCat = card.kategorie
+        learnSub = null
+        learnFromList = true
+        showLearningScreen(0, false)
+    }
+
     private fun leaveLearning() {
-        if (learnCat == "ALLE" || allCards.none { it.kategorie == learnCat }) {
+        if (learnFromList) {
+            learnFromList = false
+            showCategoryScreen()
+            return
+        }
+        if (learnCat == "ALLE" || !allCategories().contains(learnCat)) {
             showCategoryScreen()
         } else {
             showSubScreen(learnCat)
@@ -629,7 +1021,7 @@ class MainActivity : AppCompatActivity() {
         val progress = label("${currentIndex + 1} / ${currentDeck.size}", 14f, cTextDim)
         progress.gravity = Gravity.CENTER
         topBar.addView(progress, LinearLayout.LayoutParams(0, wc, 1f))
-        topBar.addView(makeButton("Bearbeiten", kGhost, true) { showEditDialog(card) })
+        topBar.addView(makeButton("Bearbeiten", kGhost, true) { showEditDialog(card, false) { showLearningScreen(0, true) } })
         topBar.addView(makeButton("Löschen", kGhostRed, true) { confirmDeleteCard(card) })
         root.addView(topBar, lp(mp, wc, 0f, 0, 0, 0, 8))
 
@@ -758,10 +1150,10 @@ class MainActivity : AppCompatActivity() {
     // Karte bearbeiten / löschen
     // ---------------------------------------------------------------
 
-    private fun showEditDialog(card: Flashcard) {
+    private fun showEditDialog(card: Flashcard, isNew: Boolean, onDone: () -> Unit) {
         val form = LinearLayout(this)
         form.orientation = LinearLayout.VERTICAL
-        val fKat = addField(form, "Kategorie", card.kategorie, false)
+        val fKat = addField(form, "Kategorie", card.kategorie, false, "z.B. Glaukom")
         val fSub = addField(form, "Unterkategorie", card.unterkategorie, false, "z.B. Therapieformen")
         val fBeg = addField(form, "Begriff (Vorderseite)", card.begriff, false)
         val fDef = addField(form, "Definition", card.definition, true)
@@ -772,12 +1164,12 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(form)
 
         showDialog(
-            title = "Karte bearbeiten",
+            title = if (isNew) "Neue Karte" else "Karte bearbeiten",
             content = scroll,
             positive = "Speichern",
             tall = true,
             onPositive = {
-                val kat = fKat.text.toString().trim()
+                val kat = normalizeCategory(fKat.text.toString())
                 val beg = fBeg.text.toString().trim()
                 if (kat.isEmpty() || beg.isEmpty()) {
                     Toast.makeText(this, "Kategorie und Begriff dürfen nicht leer sein.", Toast.LENGTH_SHORT).show()
@@ -790,8 +1182,9 @@ class MainActivity : AppCompatActivity() {
                     card.diagnose = fDia.text.toString().trim()
                     card.therapie = fThe.text.toString().trim()
                     card.wissenswertes = fWis.text.toString().trim()
+                    if (isNew) allCards.add(card)
                     saveData()
-                    showLearningScreen(0, true)
+                    onDone()
                     true
                 }
             }
@@ -831,8 +1224,10 @@ class MainActivity : AppCompatActivity() {
     private fun showPromptGenerator() {
         val form = LinearLayout(this)
         form.orientation = LinearLayout.VERTICAL
-        val inputTopic = addField(form, "Thema / Kategorie", "", false, "z.B. Glaukom, Netzhaut, Optik")
-        val inputSub = addField(form, "Unterkategorie (optional)", "", false, "leer = KI wählt, z.B. Einteilungen & Klassifikationen")
+        val inputFree = addField(form, "Was für Fragen möchtest du? (Freitext)", "", true, "z.B. Typische Prüfungsfragen zu Klassifikationen und Stadien beim Glaukom")
+        inputFree.minLines = 3
+        val inputTopic = addField(form, "Kategorie (optional)", "", false, "leer = KI ordnet selbst zu")
+        val inputSub = addField(form, "Unterkategorie (optional)", "", false, "leer = KI wählt passende")
         val inputCount = addField(form, "Anzahl", "", false, "10")
         inputCount.inputType = InputType.TYPE_CLASS_NUMBER
         val scroll = ScrollView(this)
@@ -844,32 +1239,63 @@ class MainActivity : AppCompatActivity() {
             positive = "Kopieren",
             tall = true,
             onPositive = {
-                val topic = inputTopic.text.toString().trim().ifBlank { "Augenheilkunde" }
+                val free = inputFree.text.toString().trim()
+                val topic = inputTopic.text.toString().trim()
                 val sub = inputSub.text.toString().trim()
                 val count = inputCount.text.toString().trim().ifBlank { "10" }
-                copyPromptToClipboard(topic, sub, count)
-                true
+                if (free.isEmpty() && topic.isEmpty()) {
+                    Toast.makeText(this, "Bitte Freitext oder Kategorie angeben.", Toast.LENGTH_SHORT).show()
+                    false
+                } else {
+                    copyPromptToClipboard(free, topic, sub, count)
+                    true
+                }
             }
         )
     }
 
-    private fun copyPromptToClipboard(topic: String, sub: String, count: String) {
+    private fun copyPromptToClipboard(free: String, topic: String, sub: String, count: String) {
         val subList = standardSubs.joinToString(" | ")
+        val existing = allCategories().joinToString(", ")
+
+        val katFormat = if (topic.isBlank()) {
+            if (existing.isBlank()) {
+                "[passende Kategorie wählen, z.B. Glaukom, Netzhaut, Hornhaut, Linse, Uvea, Neuroophthalmologie, Strabismus, Optik & Refraktion]"
+            } else {
+                "[passende Kategorie wählen, möglichst eine der vorhandenen: $existing]"
+            }
+        } else {
+            topic
+        }
         val subFormat = if (sub.isBlank()) "[genau eine aus: $subList]" else sub
+
+        val katRule = if (topic.isBlank()) {
+            val existingPart = if (existing.isBlank()) "" else " ($existing)"
+            "9. Kategorie: Ordne jede Karte selbst der inhaltlich passendsten Kategorie zu. Verwende bevorzugt die vorhandenen Kategorien$existingPart und schreibe gleiche Kategorien immer exakt gleich. Nur wenn keine passt, vergib eine neue kurze Kategorie (1-3 Wörter). Meine Wünsche dürfen sich auf mehrere Kategorien verteilen."
+        } else {
+            "9. Kategorie: Alle Karten gehören in die Kategorie \"$topic\"."
+        }
         val subRule = if (sub.isBlank()) {
             "8. Unterkategorie: Ordne jede Karte genau einer Unterkategorie zu und schreibe sie exakt so wie oben angegeben. Einteilungen und Klassifikationen (z.B. nach Shaffer, van Herick) gehören in \"Einteilungen & Klassifikationen\", Behandlungsverfahren in \"Therapieformen\", Untersuchungsmethoden in \"Diagnostik\"."
         } else {
             "8. Unterkategorie: Alle Karten gehören in die Unterkategorie \"$sub\". Schreibe sie exakt so."
         }
-        val countLine = if (sub.isBlank()) "$count Karten zum Thema $topic." else "$count Karten zum Thema $topic, Unterkategorie $sub."
+
+        val wishBlock = if (free.isBlank()) "" else "Meine Wünsche zu den Karten (Freitext): $free\nDas ist die wichtigste inhaltliche Vorgabe. Erstelle die Karten passend dazu.\n"
+        val countText = "$count Karten" +
+            (if (topic.isNotBlank()) " zum Thema $topic" else "") +
+            (if (sub.isNotBlank()) ", Unterkategorie $sub" else "") +
+            (if (free.isNotBlank()) ", passend zu meinen Wünschen oben" else "") +
+            "."
 
         val promptText = """
 Rolle: Du bist ein erfahrener Ophthalmologe und Prüfer für die deutsche Facharztprüfung Augenheilkunde. Deine Aufgabe ist es, hochwertige, prüfungsrelevante Lernkarten zu erstellen.
 
 Kontext: Ich lerne für die deutsche Facharztprüfung. Meine App importiert Textblöcke im unten stehenden Format. Bitte liefere die Karten im exakten Format, damit der Import fehlerfrei funktioniert.
 
+$wishBlock
 Format (strikt einhalten):
-KATEGORIE: $topic
+KATEGORIE: $katFormat
 UNTERKATEGORIE: $subFormat
 BEGRIFF: [Krankheitsbild / Thema / Fachbegriff]
 DEFINITION: [Präzise, 1-2 Sätze. Was ist es?]
@@ -884,9 +1310,10 @@ Regeln für die Inhalte (sehr wichtig):
 3. Keine Füllwörter: Weglassen von Floskeln wie "Es ist wichtig zu wissen, dass...". Direkt auf den Punkt.
 4. Relevante Felder: Bei Themen, bei denen ein Feld keinen Sinn macht (z.B. Diagnose/Therapie bei Anatomie oder Optik), lass das Feld einfach weg oder fülle es kreativ sinnvoll.
 5. Zahlen & Fakten: Nenne konkrete Zahlen (z.B. "IOD-Ziel: 20-30% Senkung", "CDR > 0.5"), da diese oft geprüft werden.
-6. Kartenanzahl: $countLine
+6. Kartenanzahl: $countText
 7. Keine Duplikate: Ich habe bereits Karten zu diesem Thema. Bitte erstelle nur neue, bisher unbekannte Karten.
 $subRule
+$katRule
 
 Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung, keine Erklärung, keine Formatierung mit Markdown-Codeblöcken (```), damit ich direkt kopieren kann.
         """.trimIndent()
@@ -900,48 +1327,6 @@ Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung
     // Verwalten (Löschen) und Export
     // ---------------------------------------------------------------
 
-    private fun showManageDialog() {
-        val categories = allCards.map { it.kategorie }.distinct().sorted()
-        val container = LinearLayout(this)
-        container.orientation = LinearLayout.VERTICAL
-        var manageDialog: Dialog? = null
-
-        if (categories.isEmpty()) {
-            container.addView(messageView("Keine Karten vorhanden."))
-        } else {
-            container.addView(messageView("Tippe auf einen Eintrag, um ihn zu löschen:"), lp(mp, wc, 0f, 0, 0, 0, 10))
-        }
-        for (cat in categories) {
-            val catCards = allCards.filter { it.kategorie == cat }
-            container.addView(
-                makeButton("$cat · alle ${catCards.size} Karten", kDangerSoft) {
-                    manageDialog?.dismiss()
-                    confirmDeleteGroup(cat, null)
-                },
-                lp(mp, wc, 0f, 0, 6, 0, 4)
-            )
-            for (s in catCards.map { it.subName() }.distinct().sorted()) {
-                val n = catCards.count { it.subName() == s }
-                container.addView(
-                    makeButton("› $s ($n)", kGhostRed, true) {
-                        manageDialog?.dismiss()
-                        confirmDeleteGroup(cat, s)
-                    },
-                    lp(mp, wc, 0f, 16, 0, 0, 2)
-                )
-            }
-        }
-        val scroll = ScrollView(this)
-        scroll.addView(container)
-
-        manageDialog = showDialog(
-            title = "Karten löschen",
-            content = scroll,
-            negative = "Schließen",
-            tall = true
-        )
-    }
-
     private fun confirmDeleteGroup(cat: String, sub: String?) {
         val what = if (sub == null) "ALLE Karten der Kategorie „$cat“" else "alle Karten der Unterkategorie „$sub“ in „$cat“"
         showDialog(
@@ -951,9 +1336,17 @@ Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung
             positiveDanger = true,
             onPositive = {
                 allCards.removeAll { it.kategorie == cat && (sub == null || it.subName() == sub) }
+                if (sub == null) {
+                    extraCats.remove(cat)
+                    extraSubs.removeAll { it.startsWith(cat + sep) }
+                    expandedCats.remove(cat)
+                } else {
+                    extraSubs.remove(cat + sep + sub)
+                }
                 saveData()
+                saveMeta()
                 Toast.makeText(this, "Gelöscht.", Toast.LENGTH_SHORT).show()
-                showCategoryScreen()
+                refreshScreen()
                 true
             }
         )
@@ -1038,6 +1431,7 @@ Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung
             }
 
             if (kat.isNotBlank() && beg.isNotBlank()) {
+                kat = normalizeCategory(kat)
                 val normSub = normalizeSub(kat, sub)
                 val existing = allCards.find { it.begriff == beg && it.kategorie == kat }
                 if (existing != null) {
