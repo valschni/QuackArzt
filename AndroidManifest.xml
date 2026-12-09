@@ -3,10 +3,11 @@
 
     <application
         android:allowBackup="true"
-        android:label="Augenkarten"
+        android:icon="@mipmap/ic_launcher"
+        android:label="QuackMed"
         android:supportsRtl="true"
         android:theme="@style/Theme.Augenkarten">
-        
+
         <activity
             android:name=".MainActivity"
             android:exported="true">
