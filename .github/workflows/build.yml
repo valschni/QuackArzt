@@ -41,10 +41,24 @@ jobs:
           cp MainActivity.kt src/main/java/com/example/augenkarten/MainActivity.kt
           cp cards.json src/main/assets/cards.json
           
-          echo "<resources><string name=\"app_name\">Augenkarten</string></resources>" > app/src/main/res/values/strings.xml
-          echo '<resources><style name="Theme.Augenkarten" parent="Theme.Material3.DayNight.NoActionBar" /></resources>' > app/src/main/res/values/themes.xml
+          echo "<resources><string name=\"app_name\">QuackMed</string></resources>" > app/src/main/res/values/strings.xml
+          echo '<resources><color name="qm_icon_bg">#FC7E11</color><style name="Theme.Augenkarten" parent="Theme.Material3.Dark.NoActionBar"><item name="colorPrimary">#3D8BFF</item><item name="colorOnPrimary">#FFFFFF</item><item name="android:windowBackground">#0B1220</item><item name="android:statusBarColor">#0B1220</item><item name="android:navigationBarColor">#0B1220</item></style></resources>' > app/src/main/res/values/themes.xml
           cp app/src/main/res/values/themes.xml src/main/res/values/themes.xml
           cp app/src/main/res/values/strings.xml src/main/res/values/strings.xml
+
+          # Logo / App-Icon an beiden Orten ablegen
+          for BASE in app/src/main src/main; do
+            mkdir -p $BASE/res/drawable-nodpi $BASE/res/mipmap-xxxhdpi $BASE/res/mipmap-anydpi-v26
+            cp icon.png $BASE/res/drawable-nodpi/quackmed_icon.png
+            cp icon.png $BASE/res/mipmap-xxxhdpi/ic_launcher.png
+            echo '<?xml version="1.0" encoding="utf-8"?><adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/qm_icon_bg"/><foreground><inset android:drawable="@drawable/quackmed_icon" android:inset="18%"/></foreground></adaptive-icon>' > $BASE/res/mipmap-anydpi-v26/ic_launcher.xml
+          done
+
+      - name: Cache debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: quackmed-debug-keystore-v1
 
       - name: Setup Gradle 8.1
         uses: gradle/actions/setup-gradle@v3
@@ -57,7 +71,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Augenkarten-Debug
+          name: QuackMed-Debug
           path: |
             **/build/outputs/apk/debug/*.apk
-          if-no-files-found : error
+          if-no-files-found: error
