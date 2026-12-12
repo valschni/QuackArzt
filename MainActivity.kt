@@ -4,8 +4,10 @@ import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -72,6 +74,8 @@ class MainActivity : AppCompatActivity() {
     private val sep = "\u0001"
     private var subScreenCat = ""
     private var learnFromList = false
+    private val reqBackupSave = 4711
+    private val reqBackupLoad = 4712
 
     // Standard-Unterkategorien (für alle Kategorien gleich)
     private val standardSubs = listOf(
@@ -548,7 +552,7 @@ class MainActivity : AppCompatActivity() {
         val bottom = LinearLayout(this)
         bottom.orientation = LinearLayout.HORIZONTAL
         bottom.addView(makeButton("Import", kSecondary) { showImportDialog() }, lp(0, wc, 1f, 0, 0, 5, 0))
-        bottom.addView(makeButton("Export", kSecondary) { exportCards() }, lp(0, wc, 1f, 5, 0, 5, 0))
+        bottom.addView(makeButton("Backup", kSecondary) { showBackupMenu() }, lp(0, wc, 1f, 5, 0, 5, 0))
         bottom.addView(makeButton("+ Neu", kSecondary) { showNewMenu() }, lp(0, wc, 1f, 5, 0, 0, 0))
         root.addView(bottom, lp(mp, wc, 0f, 0, 12, 0, 0))
 
@@ -1224,11 +1228,11 @@ class MainActivity : AppCompatActivity() {
     private fun showPromptGenerator() {
         val form = LinearLayout(this)
         form.orientation = LinearLayout.VERTICAL
-        val inputFree = addField(form, "Was für Fragen möchtest du? (Freitext)", "", true, "z.B. Typische Prüfungsfragen zu Klassifikationen und Stadien beim Glaukom")
+        val inputFree = addField(form, "Thema / Wunsch (Freitext oder Stichwortliste)", "", true, "z.B. Glaukom, Uveitis, Keratokonus, Amotio (Liste mit Kommas) oder: Prüfungsfragen zu Klassifikationen beim Glaukom")
         inputFree.minLines = 3
         val inputTopic = addField(form, "Kategorie (optional)", "", false, "leer = KI ordnet selbst zu")
         val inputSub = addField(form, "Unterkategorie (optional)", "", false, "leer = KI wählt passende")
-        val inputCount = addField(form, "Anzahl", "", false, "10")
+        val inputCount = addField(form, "Anzahl (optional)", "", false, "leer = zu jedem Punkt mindestens eine Karte")
         inputCount.inputType = InputType.TYPE_CLASS_NUMBER
         val scroll = ScrollView(this)
         scroll.addView(form)
@@ -1242,7 +1246,7 @@ class MainActivity : AppCompatActivity() {
                 val free = inputFree.text.toString().trim()
                 val topic = inputTopic.text.toString().trim()
                 val sub = inputSub.text.toString().trim()
-                val count = inputCount.text.toString().trim().ifBlank { "10" }
+                val count = inputCount.text.toString().trim()
                 if (free.isEmpty() && topic.isEmpty()) {
                     Toast.makeText(this, "Bitte Freitext oder Kategorie angeben.", Toast.LENGTH_SHORT).show()
                     false
@@ -1281,12 +1285,23 @@ class MainActivity : AppCompatActivity() {
             "8. Unterkategorie: Alle Karten gehören in die Unterkategorie \"$sub\". Schreibe sie exakt so."
         }
 
-        val wishBlock = if (free.isBlank()) "" else "Meine Wünsche zu den Karten (Freitext): $free\nDas ist die wichtigste inhaltliche Vorgabe. Erstelle die Karten passend dazu.\n"
-        val countText = "$count Karten" +
-            (if (topic.isNotBlank()) " zum Thema $topic" else "") +
-            (if (sub.isNotBlank()) ", Unterkategorie $sub" else "") +
-            (if (free.isNotBlank()) ", passend zu meinen Wünschen oben" else "") +
-            "."
+        val countEff = if (count.isBlank() && free.isBlank()) "10" else count
+        val wishBlock = if (free.isBlank()) "" else "Meine Wünsche zu den Karten (Freitext): $free\nDas ist die wichtigste inhaltliche Vorgabe. Erstelle die Karten passend dazu. Ist mein Freitext eine Liste von Stichwörtern (durch Kommas getrennt), dann ist jeder Eintrag ein eigenes Thema: Erstelle zu jedem Eintrag mindestens eine Karte.\n"
+        val countText = if (countEff.isBlank()) {
+            "Erstelle zu jedem Punkt aus meinen Wünschen mindestens eine Karte. Bei umfangreichen Punkten erstelle mehrere Karten (z.B. getrennt nach Krankheitsbild, Einteilung, Diagnostik, Therapie). Keine Füllkarten."
+        } else {
+            "$countEff Karten" +
+                (if (topic.isNotBlank()) " zum Thema $topic" else "") +
+                (if (sub.isNotBlank()) ", Unterkategorie $sub" else "") +
+                (if (free.isNotBlank()) ", passend zu meinen Wünschen oben" else "") +
+                "."
+        }
+        val knownTerms = allCards.map { it.begriff }.distinct().take(250).joinToString("; ")
+        val dupRule = if (knownTerms.isBlank()) {
+            "7. Keine Duplikate: Erstelle jede Karte nur einmal."
+        } else {
+            "7. Keine Duplikate: Diese Karten habe ich schon, erstelle sie nicht noch einmal: $knownTerms"
+        }
 
         val promptText = """
 Rolle: Du bist ein erfahrener Ophthalmologe und Prüfer für die deutsche Facharztprüfung Augenheilkunde. Deine Aufgabe ist es, hochwertige, prüfungsrelevante Lernkarten zu erstellen.
@@ -1311,7 +1326,7 @@ Regeln für die Inhalte (sehr wichtig):
 4. Relevante Felder: Bei Themen, bei denen ein Feld keinen Sinn macht (z.B. Diagnose/Therapie bei Anatomie oder Optik), lass das Feld einfach weg oder fülle es kreativ sinnvoll.
 5. Zahlen & Fakten: Nenne konkrete Zahlen (z.B. "IOD-Ziel: 20-30% Senkung", "CDR > 0.5"), da diese oft geprüft werden.
 6. Kartenanzahl: $countText
-7. Keine Duplikate: Ich habe bereits Karten zu diesem Thema. Bitte erstelle nur neue, bisher unbekannte Karten.
+$dupRule
 $subRule
 $katRule
 
@@ -1350,6 +1365,132 @@ Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung
                 true
             }
         )
+    }
+
+    private fun cardToJson(card: Flashcard): JSONObject {
+        val obj = JSONObject()
+        obj.put("kategorie", card.kategorie)
+        obj.put("unterkategorie", card.unterkategorie)
+        obj.put("begriff", card.begriff)
+        obj.put("definition", card.definition)
+        obj.put("diagnose", card.diagnose)
+        obj.put("therapie", card.therapie)
+        obj.put("wissenswertes", card.wissenswertes)
+        obj.put("gewusst", card.gewusst)
+        obj.put("nichtGewusst", card.nichtGewusst)
+        return obj
+    }
+
+    private fun showBackupMenu() {
+        val items = mutableListOf<MenuItem>()
+        items.add(MenuItem("Backup als Datei speichern", kPrimary) { startBackupSave() })
+        items.add(MenuItem("Aus Backup-Datei wiederherstellen", kSecondary) { startBackupLoad() })
+        items.add(MenuItem("Alle Karten als Text kopieren", kSecondary) { exportCards() })
+        showMenuDialog("Backup & Export", items)
+    }
+
+    private fun startBackupSave() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+        intent.addCategory(Intent.CATEGORY_OPENABLE)
+        intent.type = "application/json"
+        intent.putExtra(Intent.EXTRA_TITLE, "QuackMed-Backup.json")
+        startActivityForResult(intent, reqBackupSave)
+    }
+
+    private fun startBackupLoad() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        intent.addCategory(Intent.CATEGORY_OPENABLE)
+        intent.type = "*/*"
+        startActivityForResult(intent, reqBackupLoad)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != android.app.Activity.RESULT_OK || data == null) return
+        val uri = data.data ?: return
+        if (requestCode == reqBackupSave) {
+            writeBackup(uri)
+        } else if (requestCode == reqBackupLoad) {
+            readBackup(uri)
+        }
+    }
+
+    private fun writeBackup(uri: Uri) {
+        try {
+            val root = JSONObject()
+            root.put("app", "QuackMed")
+            root.put("version", 1)
+            val arr = JSONArray()
+            for (card in allCards) arr.put(cardToJson(card))
+            root.put("cards", arr)
+            root.put("extraCats", JSONArray(extraCats.toList()))
+            root.put("extraSubs", JSONArray(extraSubs.toList()))
+            val out = contentResolver.openOutputStream(uri, "wt")
+            if (out == null) {
+                Toast.makeText(this, "Datei konnte nicht geschrieben werden.", Toast.LENGTH_LONG).show()
+                return
+            }
+            out.use { it.write(root.toString(2).toByteArray(Charsets.UTF_8)) }
+            Toast.makeText(this, "Backup gespeichert (${allCards.size} Karten).", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            Toast.makeText(this, "Backup fehlgeschlagen.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun readBackup(uri: Uri) {
+        try {
+            val input = contentResolver.openInputStream(uri)
+            if (input == null) {
+                Toast.makeText(this, "Datei konnte nicht gelesen werden.", Toast.LENGTH_LONG).show()
+                return
+            }
+            val text = input.bufferedReader().use { it.readText() }.trim()
+            val loaded = mutableListOf<Flashcard>()
+            val newCats = mutableSetOf<String>()
+            val newSubs = mutableSetOf<String>()
+            val cardsArray: JSONArray
+            if (text.startsWith("[")) {
+                cardsArray = JSONArray(text)
+            } else {
+                val obj = JSONObject(text)
+                cardsArray = obj.getJSONArray("cards")
+                val ca = obj.optJSONArray("extraCats")
+                if (ca != null) {
+                    for (i in 0 until ca.length()) newCats.add(ca.getString(i))
+                }
+                val sa = obj.optJSONArray("extraSubs")
+                if (sa != null) {
+                    for (i in 0 until sa.length()) newSubs.add(sa.getString(i))
+                }
+            }
+            for (i in 0 until cardsArray.length()) {
+                loaded.add(cardFromJson(cardsArray.getJSONObject(i), true))
+            }
+            if (loaded.isEmpty()) {
+                Toast.makeText(this, "Keine Karten in der Datei gefunden.", Toast.LENGTH_LONG).show()
+                return
+            }
+            showDialog(
+                title = "Backup wiederherstellen?",
+                content = messageView("Die Datei enthält ${loaded.size} Karten. Deine aktuellen ${allCards.size} Karten werden dadurch ersetzt."),
+                positive = "Wiederherstellen",
+                onPositive = {
+                    allCards = loaded
+                    extraCats = newCats
+                    extraSubs = newSubs
+                    saveData()
+                    saveMeta()
+                    Toast.makeText(this, "${loaded.size} Karten wiederhergestellt.", Toast.LENGTH_LONG).show()
+                    showCategoryScreen()
+                    true
+                }
+            )
+        } catch (e: Exception) {
+            e.printStackTrace()
+            Toast.makeText(this, "Das ist keine gültige Backup-Datei.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun exportCards() {
