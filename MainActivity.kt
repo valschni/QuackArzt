@@ -14,7 +14,9 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
@@ -46,7 +48,8 @@ data class Flashcard(
     var wissenswertes: String = "",
     var gewusst: Boolean = false,
     var nichtGewusst: Boolean = false,
-    var unterkategorie: String = ""
+    var unterkategorie: String = "",
+    var favorit: Boolean = false
 )
 
 data class MenuItem(val label: String, val kind: Int, val action: () -> Unit)
@@ -77,6 +80,14 @@ class MainActivity : AppCompatActivity() {
     private val reqBackupSave = 4711
     private val reqBackupLoad = 4712
 
+    // Suche, Mehrfachauswahl, Vertiefen
+    private var searchQuery = ""
+    private var selectionMode = false
+    private val selected = mutableListOf<Flashcard>()
+    private var selCountView: TextView? = null
+    private var catScroll: ScrollView? = null
+    private val favKey = "\u0002FAV"
+
     // Standard-Unterkategorien (für alle Kategorien gleich)
     private val standardSubs = listOf(
         "Krankheitsbilder",
@@ -101,6 +112,8 @@ class MainActivity : AppCompatActivity() {
     private val cGreen = Color.parseColor("#2FA36B")
     private val cRed = Color.parseColor("#E0525F")
     private val cRedSoftBg = Color.parseColor("#2E1A26")
+    private val cGold = Color.parseColor("#FFC83D")
+    private val cGoldDark = Color.parseColor("#5C4A1E")
 
     private val kPrimary = 0
     private val kSecondary = 1
@@ -150,6 +163,13 @@ class MainActivity : AppCompatActivity() {
         when (screen) {
             2 -> leaveLearning()
             1 -> showCategoryScreen()
+            0 -> {
+                if (selectionMode) {
+                    exitSelection()
+                } else {
+                    super.onBackPressed()
+                }
+            }
             else -> super.onBackPressed()
         }
     }
@@ -353,7 +373,8 @@ class MainActivity : AppCompatActivity() {
             wissenswertes = obj.optString("wissenswertes", ""),
             gewusst = if (withProgress) obj.optBoolean("gewusst", false) else false,
             nichtGewusst = if (withProgress) obj.optBoolean("nichtGewusst", false) else false,
-            unterkategorie = obj.optString("unterkategorie", "")
+            unterkategorie = obj.optString("unterkategorie", ""),
+            favorit = obj.optBoolean("favorit", false)
         )
     }
 
@@ -402,6 +423,7 @@ class MainActivity : AppCompatActivity() {
             obj.put("wissenswertes", card.wissenswertes)
             obj.put("gewusst", card.gewusst)
             obj.put("nichtGewusst", card.nichtGewusst)
+            obj.put("favorit", card.favorit)
             jsonArray.put(obj)
         }
         File(filesDir, fileName).writeText(jsonArray.toString())
@@ -522,50 +544,114 @@ class MainActivity : AppCompatActivity() {
         titleCol.addView(label("QuackMed", 28f, cText, true))
         titleCol.addView(label("Augenheilkunde · Lernkarten", 13f, cTextDim))
         header.addView(titleCol)
-        root.addView(header, lp(mp, wc, 0f, 0, 0, 0, 18))
+        root.addView(header, lp(mp, wc, 0f, 0, 0, 0, 16))
 
+        val ngCount = allCards.count { it.nichtGewusst }
         val row1 = LinearLayout(this)
         row1.orientation = LinearLayout.HORIZONTAL
         row1.addView(makeButton("Zufall (Alle)", kPrimary) { startLearning("ALLE", null) }, lp(0, wc, 1f, 0, 0, 6, 0))
-        row1.addView(makeButton("KI-Prompt", kSecondary) { showPromptGenerator() }, lp(0, wc, 1f, 6, 0, 0, 0))
-        root.addView(row1, lp(mp, wc, 0f, 0, 0, 0, 12))
+        row1.addView(makeButton("Nicht gewusst ($ngCount)", kSecondary) { startLearning("NG", null) }, lp(0, wc, 1f, 6, 0, 0, 0))
+        root.addView(row1, lp(mp, wc, 0f, 0, 0, 0, 10))
 
-        val hint = label("Lange drücken: bearbeiten  ·  ›  zeigt die Fragen", 12f, cTextFaint)
+        val searchRow = LinearLayout(this)
+        searchRow.orientation = LinearLayout.HORIZONTAL
+        searchRow.gravity = Gravity.CENTER_VERTICAL
+        val searchEdit = styledEdit("Suchen: Frage oder Stichwort", searchQuery, false)
+        searchEdit.inputType = InputType.TYPE_CLASS_TEXT
+        searchRow.addView(searchEdit, LinearLayout.LayoutParams(0, wc, 1f))
+        searchRow.addView(makeButton("✕", kGhost, true) { searchEdit.setText("") }, lp(wc, wc, 0f, 2, 0, 2, 0))
+        searchRow.addView(makeButton("KI-Prompt", kSecondary) { showPromptGenerator() }, lp(wc, wc, 0f, 4, 0, 0, 0))
+        root.addView(searchRow, lp(mp, wc, 0f, 0, 0, 0, 8))
+
+        val hintText = if (selectionMode) "Auswahlmodus: Fragen antippen zum Markieren" else "Lange drücken: bearbeiten  ·  ›  zeigt die Fragen"
+        val hint = label(hintText, 12f, if (selectionMode) cPrimaryLight else cTextFaint)
         hint.setPadding(dp(2), 0, 0, dp(8))
         root.addView(hint)
 
         val categories = allCategories()
         val scroll = ScrollView(this)
         scroll.isVerticalScrollBarEnabled = false
+        catScroll = scroll
         val list = LinearLayout(this)
         list.orientation = LinearLayout.VERTICAL
         scroll.addView(list)
 
-        if (categories.isEmpty()) {
-            list.addView(messageView("Noch keine Karten vorhanden. Importiere Karten, erstelle mit dem KI-Prompt neue oder lege mit + Neu etwas an."))
+        fun renderList() {
+            list.removeAllViews()
+            val q = searchQuery.trim()
+            if (q.isNotEmpty()) {
+                val results = searchCards(q)
+                val info = if (results.isEmpty()) "Keine Treffer für „$q“" else "${results.size} Treffer"
+                list.addView(label(info, 13f, cTextDim), lp(mp, wc, 0f, 2, 0, 0, 8))
+                for (c in results) {
+                    list.addView(questionRow(c, true, results), lp(mp, wc, 0f, 0, 0, 0, 6))
+                }
+                return
+            }
+            list.addView(favoritesBlock(), lp(mp, wc, 0f, 0, 0, 0, 10))
+            if (categories.isEmpty()) {
+                list.addView(messageView("Noch keine Karten vorhanden. Importiere Karten, erstelle mit dem KI-Prompt neue oder lege mit + Neu etwas an."))
+            }
+            for (cat in categories) {
+                list.addView(categoryBlock(cat), lp(mp, wc, 0f, 0, 0, 0, 10))
+            }
         }
-        for (cat in categories) {
-            list.addView(categoryBlock(cat), lp(mp, wc, 0f, 0, 0, 0, 10))
-        }
+        searchEdit.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                searchQuery = s?.toString() ?: ""
+                renderList()
+            }
+        })
+        renderList()
         root.addView(scroll, lp(mp, 0, 1f))
 
-        val bottom = LinearLayout(this)
-        bottom.orientation = LinearLayout.HORIZONTAL
-        bottom.addView(makeButton("Import", kSecondary) { showImportDialog() }, lp(0, wc, 1f, 0, 0, 5, 0))
-        bottom.addView(makeButton("Backup", kSecondary) { showBackupMenu() }, lp(0, wc, 1f, 5, 0, 5, 0))
-        bottom.addView(makeButton("+ Neu", kSecondary) { showNewMenu() }, lp(0, wc, 1f, 5, 0, 0, 0))
-        root.addView(bottom, lp(mp, wc, 0f, 0, 12, 0, 0))
+        if (selectionMode) {
+            root.addView(selectionBar(), lp(mp, wc, 0f, 0, 10, 0, 0))
+        } else {
+            val bottom = LinearLayout(this)
+            bottom.orientation = LinearLayout.HORIZONTAL
+            bottom.addView(makeButton("Import", kSecondary) { showImportDialog() }, lp(0, wc, 1f, 0, 0, 5, 0))
+            bottom.addView(makeButton("Backup", kSecondary) { showBackupMenu() }, lp(0, wc, 1f, 5, 0, 5, 0))
+            bottom.addView(makeButton("+ Neu", kSecondary) { showNewMenu() }, lp(0, wc, 1f, 5, 0, 0, 0))
+            root.addView(bottom, lp(mp, wc, 0f, 0, 12, 0, 0))
+        }
 
         setContentView(root)
     }
 
-    private fun categoryBlock(cat: String): LinearLayout {
+    // ---- Suche ----
+
+    private fun searchCards(query: String): List<Flashcard> {
+        val tokens = query.lowercase().split(" ").filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return emptyList()
+        val scored = mutableListOf<Pair<Int, Flashcard>>()
+        for (c in allCards) {
+            val title = c.begriff.lowercase()
+            val hay = (c.begriff + " " + c.kategorie + " " + c.subName() + " " + c.definition + " " + c.diagnose + " " + c.therapie + " " + c.wissenswertes).lowercase()
+            if (tokens.all { hay.contains(it) }) {
+                val score = if (tokens.all { title.contains(it) }) 0 else 1
+                scored.add(Pair(score, c))
+            }
+        }
+        return scored.sortedBy { it.first }.map { it.second }.take(100)
+    }
+
+    // ---- Aufklappbare Blöcke ----
+
+    private fun expandableBlock(
+        key: String,
+        title: String,
+        gold: Boolean,
+        subtitle: String,
+        onOpen: () -> Unit,
+        onLong: () -> Unit,
+        fill: (LinearLayout) -> Unit
+    ): LinearLayout {
         val block = LinearLayout(this)
         block.orientation = LinearLayout.VERTICAL
-        block.background = rounded(cSurface, 16, cStroke, 1)
-
-        val cards = allCards.filter { it.kategorie == cat }
-        val known = cards.count { it.gewusst }
+        block.background = rounded(cSurface, 16, if (gold) cGoldDark else cStroke, 1)
 
         val header = LinearLayout(this)
         header.orientation = LinearLayout.HORIZONTAL
@@ -577,24 +663,35 @@ class MainActivity : AppCompatActivity() {
         left.background = ripple(rounded(Color.TRANSPARENT, 16), 16)
         left.isClickable = true
         left.isFocusable = true
-        left.addView(label(cat, 17f, cText, true))
-        val subtitleView = label("${cards.size} Karten · $known gewusst", 13f, cTextDim)
+        val titleRow = LinearLayout(this)
+        titleRow.orientation = LinearLayout.HORIZONTAL
+        titleRow.gravity = Gravity.CENTER_VERTICAL
+        if (gold) {
+            val star = label("★", 20f, cGold, true)
+            star.setPadding(0, 0, dp(8), 0)
+            titleRow.addView(star)
+        }
+        titleRow.addView(label(title, 17f, cText, true))
+        left.addView(titleRow)
+        val subtitleView = label(subtitle, 13f, cTextDim)
         subtitleView.setPadding(0, dp(3), 0, 0)
         left.addView(subtitleView)
-        left.setOnClickListener { showSubScreen(cat) }
+        left.setOnClickListener { onOpen() }
         left.setOnLongClickListener {
-            showCategoryMenu(cat)
+            onLong()
             true
         }
         header.addView(left, LinearLayout.LayoutParams(0, wc, 1f))
 
-        val chev = label("›", 28f, cPrimaryLight)
-        chev.gravity = Gravity.CENTER
-        chev.setPadding(dp(18), dp(10), dp(18), dp(10))
-        chev.isClickable = true
-        chev.isFocusable = true
-        chev.background = ripple(rounded(Color.TRANSPARENT, 16), 16)
-        header.addView(chev, LinearLayout.LayoutParams(wc, mp))
+        // Großer Aufklapp-Knopf
+        val chevBox = FrameLayout(this)
+        chevBox.isClickable = true
+        chevBox.isFocusable = true
+        chevBox.background = ripple(rounded(cSurface2, 14, cStroke, 1), 14)
+        val chevText = label("›", 32f, cPrimaryLight, true)
+        chevText.gravity = Gravity.CENTER
+        chevBox.addView(chevText, FrameLayout.LayoutParams(wc, wc, Gravity.CENTER))
+        header.addView(chevBox, lp(dp(64), dp(56), 0f, 0, 8, 10, 8))
         block.addView(header)
 
         val panel = LinearLayout(this)
@@ -604,29 +701,41 @@ class MainActivity : AppCompatActivity() {
 
         fun setExpanded(expanded: Boolean, animate: Boolean) {
             if (expanded) {
-                if (panel.childCount == 0) fillQuestionPanel(panel, cat)
+                if (panel.childCount == 0) fill(panel)
                 panel.visibility = View.VISIBLE
             } else {
                 panel.visibility = View.GONE
             }
             val target = if (expanded) 90f else 0f
             if (animate) {
-                chev.animate().rotation(target).setDuration(150).start()
+                chevText.animate().rotation(target).setDuration(150).start()
             } else {
-                chev.rotation = target
+                chevText.rotation = target
             }
         }
-        chev.setOnClickListener {
-            val nowExpanded = !expandedCats.contains(cat)
+        chevBox.setOnClickListener {
+            val nowExpanded = !expandedCats.contains(key)
             if (nowExpanded) {
-                expandedCats.add(cat)
+                expandedCats.add(key)
             } else {
-                expandedCats.remove(cat)
+                expandedCats.remove(key)
             }
             setExpanded(nowExpanded, true)
         }
-        setExpanded(expandedCats.contains(cat), false)
+        setExpanded(expandedCats.contains(key), false)
         return block
+    }
+
+
+
+    private fun categoryBlock(cat: String): LinearLayout {
+        val cards = allCards.filter { it.kategorie == cat }
+        val known = cards.count { it.gewusst }
+        return expandableBlock(
+            cat, cat, false, "${cards.size} Karten · $known gewusst",
+            { showSubScreen(cat) },
+            { showCategoryMenu(cat) }
+        ) { panel -> fillQuestionPanel(panel, cat) }
     }
 
     private fun fillQuestionPanel(panel: LinearLayout, cat: String) {
@@ -635,6 +744,10 @@ class MainActivity : AppCompatActivity() {
             panel.addView(label("Noch keine Fragen in dieser Kategorie.", 13f, cTextFaint), lp(mp, wc, 0f, 6, 0, 0, 4))
             return
         }
+        val ordered = mutableListOf<Flashcard>()
+        for (s in subsFor(cat)) {
+            ordered.addAll(cards.filter { it.subName() == s })
+        }
         for (s in subsFor(cat)) {
             val inSub = cards.filter { it.subName() == s }
             if (inSub.isEmpty()) continue
@@ -642,30 +755,248 @@ class MainActivity : AppCompatActivity() {
             h.letterSpacing = 0.06f
             panel.addView(h, lp(mp, wc, 0f, 6, 10, 0, 4))
             for (c in inSub) {
-                panel.addView(questionRow(c), lp(mp, wc, 0f, 0, 0, 0, 6))
+                panel.addView(questionRow(c, false, ordered), lp(mp, wc, 0f, 0, 0, 0, 6))
             }
         }
     }
 
-    private fun questionRow(card: Flashcard): LinearLayout {
+    private fun questionRow(card: Flashcard, showPath: Boolean, deck: List<Flashcard>): LinearLayout {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(dp(12), dp(11), dp(12), dp(11))
+        row.setPadding(dp(12), dp(4), dp(4), dp(4))
         row.background = ripple(rounded(cSurface2, 12), 12)
         row.isClickable = true
         row.isFocusable = true
-        val dot = View(this)
-        val dotColor = if (card.gewusst) cGreen else if (card.nichtGewusst) cRed else cTextFaint
-        dot.background = rounded(dotColor, 4)
-        row.addView(dot, lp(dp(8), dp(8), 0f, 0, 0, 10, 0))
-        row.addView(label(card.begriff, 15f, cTextSoft), LinearLayout.LayoutParams(0, wc, 1f))
-        row.setOnClickListener { startLearningAt(card) }
+
+        val check = TextView(this)
+        check.gravity = Gravity.CENTER
+        check.textSize = 14f
+        check.setTextColor(Color.WHITE)
+        check.setTypeface(null, Typeface.BOLD)
+        if (selectionMode) {
+            styleCheck(check, isSelected(card))
+            row.addView(check, lp(dp(22), dp(22), 0f, 0, 0, 12, 0))
+        } else {
+            val dot = View(this)
+            val dotColor = if (card.gewusst) cGreen else if (card.nichtGewusst) cRed else cTextFaint
+            dot.background = rounded(dotColor, 4)
+            row.addView(dot, lp(dp(8), dp(8), 0f, 0, 0, 10, 0))
+        }
+
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(0, dp(7), 0, dp(7))
+        col.addView(label(card.begriff, 15f, cTextSoft))
+        if (showPath) {
+            col.addView(label("${card.kategorie} › ${card.subName()}", 12f, cTextFaint))
+        }
+        row.addView(col, LinearLayout.LayoutParams(0, wc, 1f))
+
+        if (!selectionMode) {
+            val star = label(if (card.favorit) "★" else "☆", 24f, if (card.favorit) cGold else cTextFaint)
+            star.gravity = Gravity.CENTER
+            star.setPadding(dp(14), dp(8), dp(14), dp(8))
+            star.isClickable = true
+            star.setOnClickListener {
+                card.favorit = !card.favorit
+                saveData()
+                refreshKeepScroll()
+            }
+            row.addView(star)
+        }
+
+        row.setOnClickListener {
+            if (selectionMode) {
+                toggleSelected(card)
+                styleCheck(check, isSelected(card))
+                updateSelCount()
+            } else {
+                startLearningInList(deck, card)
+            }
+        }
         row.setOnLongClickListener {
-            showQuestionMenu(card)
+            if (selectionMode) {
+                toggleSelected(card)
+                styleCheck(check, isSelected(card))
+                updateSelCount()
+            } else {
+                showQuestionMenu(card)
+            }
             true
         }
         return row
+    }
+
+    private fun favoritesBlock(): LinearLayout {
+        val favs = allCards.filter { it.favorit }
+        val subtitle = if (favs.isEmpty()) "Noch nichts markiert · ☆ bei einer Karte antippen" else "${favs.size} markiert"
+        return expandableBlock(
+            favKey, "Vertiefen", true, subtitle,
+            { startLearning("FAV", null) },
+            { showFavMenu() }
+        ) { panel -> fillFavPanel(panel) }
+    }
+
+    private fun fillFavPanel(panel: LinearLayout) {
+        val favs = allCards.filter { it.favorit }
+        if (favs.isEmpty()) {
+            panel.addView(label("Tippe bei einer Karte auf ☆, um sie hier zu sammeln.", 13f, cTextFaint), lp(mp, wc, 0f, 6, 0, 0, 4))
+            return
+        }
+        val ordered = mutableListOf<Flashcard>()
+        for (cat in favs.map { it.kategorie }.distinct().sorted()) {
+            ordered.addAll(favs.filter { it.kategorie == cat })
+        }
+        for (cat in favs.map { it.kategorie }.distinct().sorted()) {
+            val h = label(cat.uppercase(), 11f, cPrimaryLight, true)
+            h.letterSpacing = 0.06f
+            panel.addView(h, lp(mp, wc, 0f, 6, 10, 0, 4))
+            for (c in favs.filter { it.kategorie == cat }) {
+                panel.addView(questionRow(c, false, ordered), lp(mp, wc, 0f, 0, 0, 0, 6))
+            }
+        }
+    }
+
+
+
+    private fun styleCheck(v: TextView, on: Boolean) {
+        v.text = if (on) "✓" else ""
+        v.background = if (on) rounded(cPrimary, 6) else rounded(Color.TRANSPARENT, 6, cTextFaint, 2)
+    }
+
+
+
+    private fun isSelected(card: Flashcard): Boolean = selected.any { it === card }
+
+    private fun toggleSelected(card: Flashcard) {
+        val idx = selected.indexOfFirst { it === card }
+        if (idx >= 0) {
+            selected.removeAt(idx)
+        } else {
+            selected.add(card)
+        }
+    }
+
+    private fun updateSelCount() {
+        selCountView?.text = "${selected.size} ausgewählt"
+    }
+
+    private fun refreshKeepScroll() {
+        val y = catScroll?.scrollY ?: 0
+        refreshScreen()
+        catScroll?.post { catScroll?.scrollTo(0, y) }
+    }
+
+    private fun enterSelection(first: List<Flashcard>) {
+        selectionMode = true
+        selected.clear()
+        selected.addAll(first)
+        refreshKeepScroll()
+    }
+
+    private fun exitSelection() {
+        selectionMode = false
+        selected.clear()
+        refreshKeepScroll()
+    }
+
+    private fun selectionBar(): LinearLayout {
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.VERTICAL
+        bar.background = rounded(cSurface2, 18, cStroke, 1)
+        bar.setPadding(dp(14), dp(10), dp(14), dp(12))
+
+        val top = LinearLayout(this)
+        top.orientation = LinearLayout.HORIZONTAL
+        top.gravity = Gravity.CENTER_VERTICAL
+        val count = label("${selected.size} ausgewählt", 15f, cText, true)
+        selCountView = count
+        top.addView(count, LinearLayout.LayoutParams(0, wc, 1f))
+        top.addView(makeButton("Fertig", kGhost, true) { exitSelection() })
+        bar.addView(top, lp(mp, wc, 0f, 0, 0, 0, 8))
+
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.addView(makeButton("Verschieben", kPrimary) { moveSelected() }, lp(0, wc, 2f, 0, 0, 6, 0))
+        actions.addView(makeButton("★", kSecondary) { starSelected() }, lp(0, wc, 1f, 0, 0, 6, 0))
+        actions.addView(makeButton("Löschen", kDangerSoft) { deleteSelected() }, lp(0, wc, 1.4f, 0, 0, 0, 0))
+        bar.addView(actions)
+        return bar
+    }
+
+    private fun moveSelected() {
+        if (selected.isEmpty()) {
+            Toast.makeText(this, "Nichts ausgewählt.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        showMoveDialog(selected.toList()) {
+            selectionMode = false
+            selected.clear()
+            refreshKeepScroll()
+        }
+    }
+
+    private fun starSelected() {
+        if (selected.isEmpty()) {
+            Toast.makeText(this, "Nichts ausgewählt.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val allFav = selected.all { it.favorit }
+        for (c in selected) {
+            c.favorit = !allFav
+        }
+        saveData()
+        Toast.makeText(this, if (allFav) "Markierung entfernt." else "Zu „Vertiefen“ hinzugefügt.", Toast.LENGTH_SHORT).show()
+        exitSelection()
+    }
+
+    private fun deleteSelected() {
+        if (selected.isEmpty()) {
+            Toast.makeText(this, "Nichts ausgewählt.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val toDelete = selected.toList()
+        showDialog(
+            title = "${toDelete.size} Karten löschen?",
+            content = messageView("Die ausgewählten Karten werden endgültig gelöscht."),
+            positive = "Löschen",
+            positiveDanger = true,
+            onPositive = {
+                allCards.removeAll { c -> toDelete.any { it === c } }
+                saveData()
+                selectionMode = false
+                selected.clear()
+                refreshKeepScroll()
+                true
+            }
+        )
+    }
+
+    private fun showFavMenu() {
+        val favs = allCards.filter { it.favorit }
+        val items = mutableListOf<MenuItem>()
+        items.add(MenuItem("Alle Fragen auswählen", kSecondary) {
+            expandedCats.add(favKey)
+            enterSelection(favs)
+        })
+        items.add(MenuItem("Alle Markierungen entfernen", kDangerSoft) {
+            showDialog(
+                title = "Markierungen entfernen?",
+                content = messageView("Bei allen ${favs.size} Karten wird der Stern entfernt. Die Karten selbst bleiben erhalten."),
+                positive = "Entfernen",
+                positiveDanger = true,
+                onPositive = {
+                    for (c in favs) {
+                        c.favorit = false
+                    }
+                    saveData()
+                    refreshKeepScroll()
+                    true
+                }
+            )
+        })
+        showMenuDialog("Vertiefen", items)
     }
 
     private fun refreshScreen() {
@@ -727,6 +1058,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCategoryMenu(cat: String) {
         val items = mutableListOf<MenuItem>()
+        items.add(MenuItem("Alle Fragen auswählen", kSecondary) {
+            expandedCats.add(cat)
+            enterSelection(allCards.filter { it.kategorie == cat })
+        })
         items.add(MenuItem("Kategorie umbenennen", kSecondary) {
             promptText("Kategorie umbenennen", "Neuer Name", cat) { newName -> renameCategory(cat, newName) }
         })
@@ -772,53 +1107,69 @@ class MainActivity : AppCompatActivity() {
 
     private fun showQuestionMenu(card: Flashcard) {
         val items = mutableListOf<MenuItem>()
+        items.add(MenuItem(if (card.favorit) "★ Aus „Vertiefen“ entfernen" else "☆ Zu „Vertiefen“ hinzufügen", kSecondary) {
+            card.favorit = !card.favorit
+            saveData()
+            refreshKeepScroll()
+        })
+        items.add(MenuItem("Mehrere auswählen", kSecondary) {
+            enterSelection(listOf(card))
+        })
         items.add(MenuItem("Bearbeiten", kSecondary) {
-            showEditDialog(card, false) { refreshScreen() }
+            showEditDialog(card, false) { refreshKeepScroll() }
         })
         items.add(MenuItem("Anderer Kategorie / Unterkategorie zuordnen", kPrimary) {
-            showMoveDialog(card) { refreshScreen() }
+            showMoveDialog(listOf(card)) { refreshKeepScroll() }
         })
         items.add(MenuItem("Löschen", kDangerSoft) {
-            confirmDeleteSimple(card) { refreshScreen() }
+            confirmDeleteSimple(card) { refreshKeepScroll() }
         })
         showMenuDialog(card.begriff, items)
     }
 
-    private fun showMoveDialog(card: Flashcard, onDone: () -> Unit) {
+    private fun showMoveDialog(cards: List<Flashcard>, onDone: () -> Unit) {
         val items = mutableListOf<MenuItem>()
+        val cats = cards.map { it.kategorie }.distinct()
+        val currentCat: String? = if (cats.size == 1) cats[0] else null
         for (cat in allCategories()) {
-            val isCurrent = cat == card.kategorie
+            val isCurrent = cat == currentCat
             val text = if (isCurrent) "$cat  (aktuell)" else cat
             items.add(MenuItem(text, if (isCurrent) kPrimary else kSecondary) {
-                pickSubFor(card, cat, onDone)
+                pickSubFor(cards, cat, onDone)
             })
         }
         items.add(MenuItem("+ Neue Kategorie …", kGhost) {
-            promptText("Neue Kategorie", "Name", "") { name -> pickSubFor(card, name, onDone) }
+            promptText("Neue Kategorie", "Name", "") { name -> pickSubFor(cards, name, onDone) }
         })
-        showMenuDialog("Zu welcher Kategorie?", items)
+        val title = if (cards.size == 1) "Zu welcher Kategorie?" else "${cards.size} Karten: zu welcher Kategorie?"
+        showMenuDialog(title, items)
     }
 
-    private fun pickSubFor(card: Flashcard, cat: String, onDone: () -> Unit) {
+    private fun pickSubFor(cards: List<Flashcard>, cat: String, onDone: () -> Unit) {
         val items = mutableListOf<MenuItem>()
+        val allSameCat = cards.all { it.kategorie == cat }
+        val subsOfCards = cards.map { it.subName() }.distinct()
         for (s in subsFor(cat)) {
-            val isCurrent = cat == card.kategorie && s == card.subName()
+            val isCurrent = allSameCat && subsOfCards.size == 1 && subsOfCards[0] == s
             val text = if (isCurrent) "$s  (aktuell)" else s
             items.add(MenuItem(text, if (isCurrent) kPrimary else kSecondary) {
-                moveCard(card, cat, s, onDone)
+                moveCards(cards, cat, s, onDone)
             })
         }
         items.add(MenuItem("+ Neue Unterkategorie …", kGhost) {
-            promptText("Neue Unterkategorie", "Name", "") { name -> moveCard(card, cat, normalizeSub(cat, name), onDone) }
+            promptText("Neue Unterkategorie", "Name", "") { name -> moveCards(cards, cat, normalizeSub(cat, name), onDone) }
         })
         showMenuDialog("Unterkategorie in $cat", items)
     }
 
-    private fun moveCard(card: Flashcard, cat: String, sub: String, onDone: () -> Unit) {
-        card.kategorie = cat
-        card.unterkategorie = if (sub == "Allgemein") "" else sub
+    private fun moveCards(cards: List<Flashcard>, cat: String, sub: String, onDone: () -> Unit) {
+        val subValue = if (sub == "Allgemein") "" else sub
+        for (c in cards) {
+            c.kategorie = cat
+            c.unterkategorie = subValue
+        }
         saveData()
-        Toast.makeText(this, "Verschoben nach $cat › $sub", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "${cards.size} Karte(n) verschoben nach $cat › $sub", Toast.LENGTH_SHORT).show()
         onDone()
     }
 
@@ -898,6 +1249,8 @@ class MainActivity : AppCompatActivity() {
     private fun showSubScreen(cat: String) {
         screen = 1
         subScreenCat = cat
+        selectionMode = false
+        selected.clear()
         swipeEnabled = false
         val root = newRoot()
 
@@ -950,28 +1303,38 @@ class MainActivity : AppCompatActivity() {
         learnCat = category
         learnSub = sub
         learnFromList = false
+        selectionMode = false
+        selected.clear()
         currentDeck = allCards.filter {
-            (category == "ALLE" || it.kategorie == category) && (sub == null || it.subName() == sub)
+            when (category) {
+                "ALLE" -> true
+                "FAV" -> it.favorit
+                "NG" -> it.nichtGewusst
+                else -> it.kategorie == category && (sub == null || it.subName() == sub)
+            }
         }.shuffled().toMutableList()
 
         if (currentDeck.isEmpty()) {
-            Toast.makeText(this, "Keine Karten vorhanden.", Toast.LENGTH_SHORT).show()
+            val msg = when (category) {
+                "NG" -> "Keine nicht gewussten Karten vorhanden."
+                "FAV" -> "Noch keine Karten markiert. Tippe bei einer Karte auf ☆."
+                else -> "Keine Karten vorhanden."
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             return
         }
         currentIndex = 0
         showLearningScreen(0, false)
     }
 
-    private fun startLearningAt(card: Flashcard) {
-        val deck = mutableListOf<Flashcard>()
-        for (s in subsFor(card.kategorie)) {
-            deck.addAll(allCards.filter { it.kategorie == card.kategorie && it.subName() == s })
-        }
-        currentDeck = deck
-        currentIndex = deck.indexOfFirst { it === card }.coerceAtLeast(0)
+    private fun startLearningInList(deck: List<Flashcard>, card: Flashcard) {
+        currentDeck = deck.toMutableList()
+        currentIndex = currentDeck.indexOfFirst { it === card }.coerceAtLeast(0)
         learnCat = card.kategorie
         learnSub = null
         learnFromList = true
+        selectionMode = false
+        selected.clear()
         showLearningScreen(0, false)
     }
 
@@ -981,7 +1344,7 @@ class MainActivity : AppCompatActivity() {
             showCategoryScreen()
             return
         }
-        if (learnCat == "ALLE" || !allCategories().contains(learnCat)) {
+        if (learnCat == "ALLE" || learnCat == "FAV" || learnCat == "NG" || !allCategories().contains(learnCat)) {
             showCategoryScreen()
         } else {
             showSubScreen(learnCat)
@@ -1078,7 +1441,9 @@ class MainActivity : AppCompatActivity() {
         scrollBack.isVerticalScrollBarEnabled = false
         val backContent = LinearLayout(this)
         backContent.orientation = LinearLayout.VERTICAL
-        backContent.addView(label("${card.kategorie}  ›  ${card.subName()}", 12f, cPrimaryLight, true))
+        val backChip = label("${card.kategorie}  ›  ${card.subName()}", 12f, cPrimaryLight, true)
+        backChip.setPadding(0, 0, dp(48), 0)
+        backContent.addView(backChip)
         val backTerm = label(card.begriff, 21f, cText, true)
         backTerm.setPadding(0, dp(4), 0, dp(4))
         backContent.addView(backTerm)
@@ -1091,6 +1456,22 @@ class MainActivity : AppCompatActivity() {
 
         cardContainer.addView(front, FrameLayout.LayoutParams(mp, mp))
         cardContainer.addView(back, FrameLayout.LayoutParams(mp, mp))
+
+        val starBtn = TextView(this)
+        starBtn.textSize = 30f
+        starBtn.gravity = Gravity.CENTER
+        starBtn.setPadding(dp(14), dp(8), dp(14), dp(8))
+        fun updateStar() {
+            starBtn.text = if (card.favorit) "★" else "☆"
+            starBtn.setTextColor(if (card.favorit) cGold else cTextFaint)
+        }
+        updateStar()
+        starBtn.setOnClickListener {
+            card.favorit = !card.favorit
+            saveData()
+            updateStar()
+        }
+        cardContainer.addView(starBtn, FrameLayout.LayoutParams(wc, wc, Gravity.TOP or Gravity.END))
         root.addView(cardContainer, lp(mp, 0, 1f, 0, 0, 0, 12))
 
         // Unten: Hinweis (Vorderseite) oder Bewertung (Rückseite)
@@ -1144,7 +1525,13 @@ class MainActivity : AppCompatActivity() {
             negative = "Zum Menü",
             onNegative = { leaveLearning() },
             onPositive = {
-                startLearning(learnCat, learnSub)
+                if (learnFromList) {
+                    currentDeck.shuffle()
+                    currentIndex = 0
+                    showLearningScreen(0, false)
+                } else {
+                    startLearning(learnCat, learnSub)
+                }
                 true
             }
         )
@@ -1378,6 +1765,7 @@ Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung
         obj.put("wissenswertes", card.wissenswertes)
         obj.put("gewusst", card.gewusst)
         obj.put("nichtGewusst", card.nichtGewusst)
+            obj.put("favorit", card.favorit)
         return obj
     }
 
