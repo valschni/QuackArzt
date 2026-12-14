@@ -35,10 +35,14 @@ jobs:
           cp AndroidManifest.xml app/src/main/AndroidManifest.xml
           cp AndroidManifest.xml src/main/AndroidManifest.xml
           
-          cp MainActivity.kt app/src/main/java/com/example/augenkarten/MainActivity.kt
+          # Alle Kotlin-Dateien aus dem Hauptordner an BEIDEN Orten ablegen
+          echo "Gefundene Kotlin-Dateien:"
+          ls -la ./*.kt
+          cp ./*.kt app/src/main/java/com/example/augenkarten/
+          cp ./*.kt src/main/java/com/example/augenkarten/
+          
           cp build.gradle.kts app/build.gradle.kts
           cp cards.json app/src/main/assets/cards.json
-          cp MainActivity.kt src/main/java/com/example/augenkarten/MainActivity.kt
           cp cards.json src/main/assets/cards.json
           
           echo "<resources><string name=\"app_name\">QuackMed</string></resources>" > app/src/main/res/values/strings.xml
