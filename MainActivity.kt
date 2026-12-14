@@ -14,6 +14,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
+import android.util.TypedValue
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -34,6 +35,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.TextViewCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -67,6 +69,10 @@ class MainActivity : AppCompatActivity() {
 
     // 0 = Kategorien, 1 = Unterkategorien, 2 = Lernmodus
     private var screen = 0
+
+    // Obere Navigation: 0 = Wissen, 1 = Brillenrechner, 2 = Lernen
+    private var mainTab = 0
+    private val brillenScreen by lazy { BrillenrechnerScreen(this) }
     private var swipeEnabled = false
     private var gestureDetector: GestureDetector? = null
 
@@ -99,24 +105,24 @@ class MainActivity : AppCompatActivity() {
 
     // Farben (dunkles Blau-Theme)
     private val cBg = Color.parseColor("#0B1220")
-    private val cSurface = Color.parseColor("#131C2E")
-    private val cSurface2 = Color.parseColor("#1B2740")
-    private val cStroke = Color.parseColor("#26365A")
-    private val cPrimary = Color.parseColor("#3D8BFF")
+    val cSurface = Color.parseColor("#131C2E")
+    val cSurface2 = Color.parseColor("#1B2740")
+    val cStroke = Color.parseColor("#26365A")
+    val cPrimary = Color.parseColor("#3D8BFF")
     private val cPrimaryDark = Color.parseColor("#2563D9")
-    private val cPrimaryLight = Color.parseColor("#7DB5FF")
-    private val cText = Color.parseColor("#E8EEF9")
-    private val cTextSoft = Color.parseColor("#CBD6EA")
-    private val cTextDim = Color.parseColor("#9FB0CC")
-    private val cTextFaint = Color.parseColor("#6B7C99")
+    val cPrimaryLight = Color.parseColor("#7DB5FF")
+    val cText = Color.parseColor("#E8EEF9")
+    val cTextSoft = Color.parseColor("#CBD6EA")
+    val cTextDim = Color.parseColor("#9FB0CC")
+    val cTextFaint = Color.parseColor("#6B7C99")
     private val cGreen = Color.parseColor("#2FA36B")
-    private val cRed = Color.parseColor("#E0525F")
+    val cRed = Color.parseColor("#E0525F")
     private val cRedSoftBg = Color.parseColor("#2E1A26")
-    private val cGold = Color.parseColor("#FFC83D")
+    val cGold = Color.parseColor("#FFC83D")
     private val cGoldDark = Color.parseColor("#5C4A1E")
 
-    private val kPrimary = 0
-    private val kSecondary = 1
+    val kPrimary = 0
+    val kSecondary = 1
     private val kSuccess = 2
     private val kDanger = 3
     private val kDangerSoft = 4
@@ -166,6 +172,9 @@ class MainActivity : AppCompatActivity() {
             0 -> {
                 if (selectionMode) {
                     exitSelection()
+                } else if (mainTab != 0) {
+                    mainTab = 0
+                    showCategoryScreen()
                 } else {
                     super.onBackPressed()
                 }
@@ -178,16 +187,16 @@ class MainActivity : AppCompatActivity() {
     // Hilfsfunktionen
     // ---------------------------------------------------------------
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+    fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 
     // w und h in Pixel (oder MATCH/WRAP), Abstände in dp
-    private fun lp(w: Int, h: Int, weight: Float = 0f, l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0): LinearLayout.LayoutParams {
+    fun lp(w: Int, h: Int, weight: Float = 0f, l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0): LinearLayout.LayoutParams {
         val p = LinearLayout.LayoutParams(w, h, weight)
         p.setMargins(dp(l), dp(t), dp(r), dp(b))
         return p
     }
 
-    private fun rounded(fill: Int, radiusDp: Int, strokeColor: Int = Color.TRANSPARENT, strokeDp: Int = 0): GradientDrawable {
+    fun rounded(fill: Int, radiusDp: Int, strokeColor: Int = Color.TRANSPARENT, strokeDp: Int = 0): GradientDrawable {
         val d = GradientDrawable()
         d.shape = GradientDrawable.RECTANGLE
         d.cornerRadius = dp(radiusDp).toFloat()
@@ -201,7 +210,7 @@ class MainActivity : AppCompatActivity() {
         return RippleDrawable(ColorStateList.valueOf(Color.parseColor("#30FFFFFF")), base, mask)
     }
 
-    private fun makeButton(label: String, kind: Int, small: Boolean = false, onClick: () -> Unit): TextView {
+    fun makeButton(label: String, kind: Int, small: Boolean = false, onClick: () -> Unit): TextView {
         val tv = TextView(this)
         tv.text = label
         tv.gravity = Gravity.CENTER
@@ -253,7 +262,7 @@ class MainActivity : AppCompatActivity() {
         return tv
     }
 
-    private fun newRoot(): LinearLayout {
+    fun newRoot(): LinearLayout {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(cBg)
@@ -266,7 +275,7 @@ class MainActivity : AppCompatActivity() {
         return root
     }
 
-    private fun label(text: String, size: Float, color: Int, bold: Boolean = false): TextView {
+    fun label(text: String, size: Float, color: Int, bold: Boolean = false): TextView {
         val tv = TextView(this)
         tv.text = text
         tv.textSize = size
@@ -433,7 +442,7 @@ class MainActivity : AppCompatActivity() {
     // Dialog-Baukasten (dunkel, abgerundet)
     // ---------------------------------------------------------------
 
-    private fun showDialog(
+    fun showDialog(
         title: String,
         content: View,
         positive: String? = null,
@@ -490,13 +499,13 @@ class MainActivity : AppCompatActivity() {
         return dialog
     }
 
-    private fun messageView(text: String): TextView {
+    fun messageView(text: String): TextView {
         val tv = label(text, 15f, cTextSoft)
         tv.setLineSpacing(dp(2).toFloat(), 1f)
         return tv
     }
 
-    private fun styledEdit(hint: String, value: String, multiline: Boolean): EditText {
+    fun styledEdit(hint: String, value: String, multiline: Boolean): EditText {
         val et = EditText(this)
         et.setText(value)
         et.hint = hint
@@ -527,10 +536,117 @@ class MainActivity : AppCompatActivity() {
     // Startbildschirm: Kategorien
     // ---------------------------------------------------------------
 
+    // Zeigt den zuletzt gewählten Reiter (Wissen / Brillenrechner / Lernen)
     private fun showCategoryScreen() {
+        when (mainTab) {
+            1 -> showBrillenrechner()
+            2 -> showLernenScreen()
+            else -> showWissenScreen()
+        }
+    }
+
+    private fun switchTab(i: Int) {
+        if (i == mainTab) return
+        selectionMode = false
+        selected.clear()
+        mainTab = i
+        showCategoryScreen()
+    }
+
+    // Obere Navigation mit den drei Reitern
+    fun addTopNav(root: LinearLayout) {
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.background = rounded(cSurface, 16, cStroke, 1)
+        bar.setPadding(dp(4), dp(4), dp(4), dp(4))
+        val names = listOf("Wissen", "Brillenrechner", "Lernen")
+        for ((i, n) in names.withIndex()) {
+            val on = i == mainTab
+            val tv = TextView(this)
+            tv.text = n
+            tv.gravity = Gravity.CENTER
+            tv.maxLines = 1
+            tv.setTypeface(null, Typeface.BOLD)
+            tv.setPadding(dp(4), dp(10), dp(4), dp(10))
+            TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(tv, 11, 15, 1, TypedValue.COMPLEX_UNIT_SP)
+            tv.setTextColor(if (on) Color.WHITE else cTextDim)
+            tv.background = if (on) ripple(rounded(cPrimary, 12), 12) else ripple(rounded(Color.TRANSPARENT, 12), 12)
+            tv.isClickable = true
+            tv.isFocusable = true
+            tv.setOnClickListener { switchTab(i) }
+            bar.addView(tv, lp(0, wc, 1f, if (i == 0) 0 else 3, 0, 0, 0))
+        }
+        root.addView(bar, lp(mp, wc, 0f, 0, 0, 0, 4))
+    }
+
+    private fun showBrillenrechner() {
+        screen = 0
+        swipeEnabled = false
+        selectionMode = false
+        selected.clear()
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        setContentView(brillenScreen.build())
+    }
+
+    // Reiter "Lernen": Zufall, Nicht gewusst, Vertiefen und Lernen nach Kategorie
+    private fun showLernenScreen() {
+        screen = 0
+        swipeEnabled = false
+        selectionMode = false
+        selected.clear()
+        val root = newRoot()
+        addTopNav(root)
+
+        root.addView(label("Lernen", 24f, cText, true), lp(mp, wc, 0f, 0, 12, 0, 2))
+        val known = allCards.count { it.gewusst }
+        val unknown = allCards.count { it.nichtGewusst }
+        val favCount = allCards.count { it.favorit }
+        root.addView(
+            label("${allCards.size} Karten · $known gewusst · $unknown nicht gewusst", 13f, cTextDim),
+            lp(mp, wc, 0f, 0, 0, 0, 14)
+        )
+
+        val row1 = LinearLayout(this)
+        row1.orientation = LinearLayout.HORIZONTAL
+        row1.addView(makeButton("Zufall (Alle)", kPrimary) { startLearning("ALLE", null) }, lp(0, wc, 1f, 0, 0, 6, 0))
+        row1.addView(makeButton("Nicht gewusst ($unknown)", kSecondary) { startLearning("NG", null) }, lp(0, wc, 1f, 6, 0, 0, 0))
+        root.addView(row1, lp(mp, wc, 0f, 0, 0, 0, 10))
+        root.addView(
+            makeButton("Vertiefen ☆ ($favCount)", kSecondary) { startLearning("FAV", null) },
+            lp(mp, wc, 0f, 0, 0, 0, 16)
+        )
+
+        val head = label("NACH KATEGORIE LERNEN", 11f, cPrimaryLight, true)
+        head.letterSpacing = 0.06f
+        root.addView(head, lp(mp, wc, 0f, 2, 0, 0, 8))
+
+        val scroll = ScrollView(this)
+        scroll.isVerticalScrollBarEnabled = false
+        val list = LinearLayout(this)
+        list.orientation = LinearLayout.VERTICAL
+        scroll.addView(list)
+        val categories = allCategories()
+        if (categories.isEmpty()) {
+            list.addView(messageView("Noch keine Karten vorhanden. Importiere Karten im Reiter „Wissen“."))
+        }
+        for (cat in categories) {
+            val cards = allCards.filter { it.kategorie == cat }
+            val k = cards.count { it.gewusst }
+            list.addView(
+                listRow(cat, "${cards.size} Karten · $k gewusst", false) { showSubScreen(cat) },
+                lp(mp, wc, 0f, 0, 0, 0, 10)
+            )
+        }
+        root.addView(scroll, lp(mp, 0, 1f))
+        setContentView(root)
+    }
+
+    // Reiter "Wissen": bisheriger Startbildschirm mit Kategorien, Suche, Import und Backup
+    private fun showWissenScreen() {
         screen = 0
         swipeEnabled = false
         val root = newRoot()
+        addTopNav(root)
 
         val header = LinearLayout(this)
         header.orientation = LinearLayout.HORIZONTAL
@@ -544,14 +660,7 @@ class MainActivity : AppCompatActivity() {
         titleCol.addView(label("QuackMed", 28f, cText, true))
         titleCol.addView(label("Augenheilkunde · Lernkarten", 13f, cTextDim))
         header.addView(titleCol)
-        root.addView(header, lp(mp, wc, 0f, 0, 0, 0, 16))
-
-        val ngCount = allCards.count { it.nichtGewusst }
-        val row1 = LinearLayout(this)
-        row1.orientation = LinearLayout.HORIZONTAL
-        row1.addView(makeButton("Zufall (Alle)", kPrimary) { startLearning("ALLE", null) }, lp(0, wc, 1f, 0, 0, 6, 0))
-        row1.addView(makeButton("Nicht gewusst ($ngCount)", kSecondary) { startLearning("NG", null) }, lp(0, wc, 1f, 6, 0, 0, 0))
-        root.addView(row1, lp(mp, wc, 0f, 0, 0, 0, 10))
+        root.addView(header, lp(mp, wc, 0f, 0, 12, 0, 16))
 
         val searchRow = LinearLayout(this)
         searchRow.orientation = LinearLayout.HORIZONTAL
