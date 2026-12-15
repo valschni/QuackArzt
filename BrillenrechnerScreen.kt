@@ -68,7 +68,11 @@ class BrillenrechnerScreen(private val a: MainActivity) {
 
     private fun saveFall() {
         try {
-            prefs.edit().putString("fall", JSONObject(f).toString()).apply()
+            val o = JSONObject()
+            for ((k, v) in f) {
+                o.put(k, v)
+            }
+            prefs.edit().putString("fall", o.toString()).apply()
         } catch (e: Exception) {
             // Speichern ist nur eine Komfortfunktion – ein Fehler darf die App nicht stören
         }
