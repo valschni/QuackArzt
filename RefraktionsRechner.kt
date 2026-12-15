@@ -24,7 +24,8 @@ data class RechnerKonfig(
     val pluszylinder: Boolean = false,
     val tonusabzug: Double = 0.75,
     val teilkorrAbzug: Double = 1.00,
-    val teilkorrSchwelle: Double = 2.00
+    val teilkorrSchwelle: Double = 2.00,
+    val zylSchwelleTorisch: Double = 1.00
 )
 
 // stufe: 0 = Info, 1 = Warnung, 2 = wichtige Warnung
@@ -43,6 +44,22 @@ class AugeErgebnis(
 class BrillenErgebnis(
     val rechts: AugeErgebnis?,
     val links: AugeErgebnis?,
+    val hinweise: List<Hinweis>,
+    val addRoh: Double?
+)
+
+// ---- Kontaktlinsen ----
+class LinsenErgebnis(
+    val typ: String,
+    val rx: Rx,
+    val addKategorie: String?,
+    val begruendung: List<String>,
+    val hinweise: List<Hinweis>
+)
+
+class KontaktlinsenErgebnis(
+    val rechts: LinsenErgebnis?,
+    val links: LinsenErgebnis?,
     val hinweise: List<Hinweis>
 )
 
@@ -234,18 +251,18 @@ object RxBrille {
     fun berechne(f: Map<String, String>, cfg: RechnerKonfig): BrillenErgebnis {
         val allg = mutableListOf<Hinweis>()
 
-        // ---------- Alter ----------
+        // ---------- Alter (in Jahren, Kommazahlen für Säuglinge möglich) ----------
         val alterTxt = (f["alter"] ?: "").trim()
         var alterTmp: Double? = null
         if (alterTxt.isNotEmpty()) {
             val az = RxMath.zahl(alterTxt)
             if (az == null || az < 0.0 || az > 120.0) {
-                allg.add(Hinweis(1, "Alter nicht lesbar – altersabhängige Regeln werden nicht angewendet."))
+                allg.add(Hinweis(1, "Alter nicht lesbar – es gelten die Regeln für Erwachsene."))
             } else {
-                alterTmp = if (f["alterEinheit"] == "Monate") az / 12.0 else az
+                alterTmp = az
             }
         } else {
-            allg.add(Hinweis(0, "Alter nicht angegeben – altersabhängige Regeln (Kinder/Erwachsene) werden nicht angewendet."))
+            allg.add(Hinweis(0, "Alter nicht angegeben – es gelten die Regeln für Erwachsene."))
         }
         val alter: Double? = alterTmp
         val kind = alter != null && alter < 18.0
@@ -264,20 +281,14 @@ object RxBrille {
                 } else {
                     dArb = dz
                 }
-            } else {
-                allg.add(Hinweis(0, "Skiaskopie ohne eigenen Arbeitsabstand – Standard ${RxFmt.p(cfg.skiaAbstandM)} m (= ${RxFmt.p(if (abs(cfg.skiaAbstandM - 0.67) < 0.0051) 1.5 else 1.0 / cfg.skiaAbstandM)} dpt) verwendet."))
             }
         }
-
         // 0,67 m entspricht üblicherweise genau 1,50 dpt (2/3 m)
         val abzDpt = if (abs(dArb - 0.67) < 0.0051) 1.5 else 1.0 / dArb
 
         val zyklo = f["zyklo"] == "Ja"
-        val motil = f["motil"] ?: ""
-        val tropie = motil == "Esotropie" || motil == "Exotropie" || motil == "Andere Tropie"
-        val ambly = f["ambly"] ?: ""
-        val amblyVorhanden = ambly == "Rechts" || ambly == "Links" || ambly == "Beide"
-        val vertr = f["vertr"] ?: ""
+        val tropie = f["schielen"] == "Ja"
+        val amblyVorhanden = f["ambly"] == "Ja"
 
         // ---------- Werte lesen ----------
         val augen = listOf(AugeDaten("R"), AugeDaten("L"))
@@ -285,16 +296,22 @@ object RxBrille {
             val nm = if (e.seite == "R") "rechts" else "links"
             val o = lese(f, "oS_${e.seite}", "oZ_${e.seite}", "oA_${e.seite}", cfg, "Objektiv $nm")
             val s = lese(f, "sS_${e.seite}", "sZ_${e.seite}", "sA_${e.seite}", cfg, "Subjektiv $nm")
-            val b = lese(f, "bS_${e.seite}", "bZ_${e.seite}", "bA_${e.seite}", cfg, "Vorbrille $nm")
             e.obj = o.rx
             e.subj = s.rx
-            e.alt = b.rx
             e.hin.addAll(o.hinweise)
             e.hin.addAll(s.hinweise)
-            e.hin.addAll(b.hinweise)
+            // Vorbrille zählt nur bei Erwachsenen (bei Kindern ist das Feld ausgeblendet)
+            if (!kind) {
+                val b = lese(f, "bS_${e.seite}", "bZ_${e.seite}", "bA_${e.seite}", cfg, "Vorbrille $nm")
+                e.alt = b.rx
+                e.hin.addAll(b.hinweise)
+            }
         }
         if (augen.any { it.obj != null } && methode == null) {
             allg.add(Hinweis(0, "Messmethode nicht gewählt – objektive Werte wie Autorefraktometer (ohne Arbeitsabstandskorrektur) gewertet."))
+        }
+        if (skia && augen.any { it.obj != null && (f["skiaAbstand"] ?: "").isBlank() }) {
+            allg.add(Hinweis(0, "Skiaskopie mit Standard-Arbeitsabstand ${RxFmt.p(cfg.skiaAbstandM)} m (= ${RxFmt.p(if (abs(cfg.skiaAbstandM - 0.67) < 0.0051) 1.5 else 1.0 / cfg.skiaAbstandM)} dpt)."))
         }
 
         // ---------- Basis je Auge ----------
@@ -302,7 +319,7 @@ object RxBrille {
             val obj = e.obj
             val subj = e.subj
             val netto: Rx? = if (obj == null) null else if (skia) Rx(obj.s - abzDpt, obj.z, obj.a) else obj
-            if (obj != null && skia) {
+            if (obj != null && skia && subj == null) {
                 e.beg.add("Skiaskopie: Arbeitsabstand ${RxFmt.p(dArb)} m → ${RxFmt.d(-abzDpt)} dpt auf die Sphäre.")
             }
             e.netto = netto
@@ -343,8 +360,8 @@ object RxBrille {
         if (kind && !zyklo) {
             val nettoSae = augen.mapNotNull { it.netto }.map { RxMath.sae(it) }
             if (nettoSae.isNotEmpty()) {
-                if (nettoSae.any { it >= 1.0 } || motil == "Esotropie") {
-                    allg.add(Hinweis(1, "Keine Zykloplegie angegeben: Akkommodation verdeckt Hyperopie – bei Hyperopie/Esotropie Zykloplegie empfohlen."))
+                if (nettoSae.any { it >= 1.0 } || tropie) {
+                    allg.add(Hinweis(1, "Keine Zykloplegie angegeben: Akkommodation verdeckt Hyperopie – bei Hyperopie/Schielen Zykloplegie empfohlen."))
                 } else if (nettoSae.any { it <= -0.5 }) {
                     allg.add(Hinweis(1, "Keine Zykloplegie angegeben: Pseudomyopie (Akkommodationsspasmus) nicht ausgeschlossen."))
                 }
@@ -377,19 +394,19 @@ object RxBrille {
             }
         }
 
-        // ---------- Add / Nähe ----------
+        // ---------- Add / Nähe (nur Erwachsene) ----------
         val addTxt = (f["add"] ?: "").trim()
-        val addIn = RxMath.zahl(addTxt)
-        if (addTxt.isNotEmpty() && addIn == null) allg.add(Hinweis(1, "Add nicht lesbar – ignoriert."))
-        val cmTxt = (f["arbeitsabstand"] ?: "").trim()
-        var arbCm = RxMath.zahl(cmTxt)
-        if (cmTxt.isNotEmpty() && (arbCm == null || arbCm < 10.0 || arbCm > 200.0)) {
-            allg.add(Hinweis(1, "Arbeitsabstand nicht plausibel (10–200 cm erwartet) – ignoriert."))
-            arbCm = null
-        }
+        val addIn: Double? = if (kind) null else RxMath.zahl(addTxt)
+        if (!kind && addTxt.isNotEmpty() && addIn == null) allg.add(Hinweis(1, "Add nicht lesbar – ignoriert."))
         var addTmp: Double? = null
         if (addIn != null) {
             var eff: Double = addIn
+            val cmTxt = (f["arbeitsabstand"] ?: "").trim()
+            var arbCm = RxMath.zahl(cmTxt)
+            if (cmTxt.isNotEmpty() && (arbCm == null || arbCm < 10.0 || arbCm > 200.0)) {
+                allg.add(Hinweis(1, "Arbeitsabstand nicht plausibel (10–200 cm erwartet) – ignoriert."))
+                arbCm = null
+            }
             if (arbCm != null) {
                 eff = addIn + (100.0 / arbCm - 2.5)
                 allg.add(Hinweis(0, "Add ${RxFmt.d(addIn)} dpt (angenommen für 40 cm) auf ${arbCm.toInt()} cm umgerechnet: ${RxFmt.d(RxMath.runde025(eff))} dpt."))
@@ -399,19 +416,18 @@ object RxBrille {
                 allg.add(Hinweis(1, "Die umgerechnete Add wäre negativ – 0,00 angesetzt."))
             }
             addTmp = RxMath.runde025(eff)
-            if (kind) {
-                allg.add(Hinweis(1, "Add bei Kindern/Jugendlichen ungewöhnlich – Akkommodationsschwäche/-insuffizienz abklären."))
-            } else if (alter != null && alter < 40.0) {
+            if (alter != null && alter < 40.0) {
                 allg.add(Hinweis(0, "Add vor dem 40. Lebensjahr ungewöhnlich – Akkommodationsbreite prüfen."))
             }
-        } else if (alter != null && alter >= 40.0) {
-            allg.add(Hinweis(0, "Presbyopie-Alter: Add-Richtwert nach Alter ${RxFmt.d(addRichtwert(alter))} dpt (grob, subjektiv bestimmen) – bei Bedarf Add oben eintragen."))
+        } else if (!kind && alter != null && alter >= 40.0) {
+            allg.add(Hinweis(0, "Presbyopie-Alter: Add-Richtwert nach Alter ${RxFmt.d(addRichtwert(alter))} dpt (grob, subjektiv bestimmen) – bei Bedarf Add eintragen."))
         }
         val addFinal: Double? = addTmp
+        val addRoh: Double? = if (addIn != null) RxMath.runde025(addIn) else null
 
-        // ---------- Pro Auge: Altersregeln, Vorbrille, Visus, Ergebnis ----------
+        // ---------- Pro Auge: Teilkorrektur, Vorbrille, Ergebnis ----------
         val ergebnisse = mutableListOf<AugeErgebnis?>()
-        for ((idx, e) in augen.withIndex()) {
+        for (e in augen) {
             val basis = e.basis
             if (basis == null) {
                 allg.addAll(e.hin)
@@ -420,13 +436,11 @@ object RxBrille {
             }
             var adj: Rx = basis
             val sa0 = RxMath.sae(basis)
-            val amblyAuge = (idx == 0 && (ambly == "Rechts" || ambly == "Beide")) ||
-                (idx == 1 && (ambly == "Links" || ambly == "Beide"))
 
             // Kinder: Teilkorrektur der Hyperopie (nur bei zykloplegischem, objektivem Wert)
             if (kind && e.objektivBasiert && zyklo && sa0 >= cfg.teilkorrSchwelle && cfg.teilkorrAbzug > 0.0) {
                 val grund: String? = when {
-                    tropie -> "Schielen (Tropie)"
+                    tropie -> "Schielen"
                     amblyVorhanden -> "Amblyopie"
                     aniso >= 1.0 -> "Anisometropie"
                     else -> null
@@ -440,23 +454,6 @@ object RxBrille {
                         e.beg.add("Teilkorrektur der Hyperopie (Kind ohne Schielen/Amblyopie/Anisometropie): ${RxFmt.d(-abz)} dpt auf die Sphäre (Vorschlag, unter ⚙ einstellbar).")
                     }
                 }
-            }
-
-            // Motilität
-            if (motil == "Esotropie" && sa0 > 0.5) {
-                e.beg.add("Esotropie bei Hyperopie: volle Hyperopiekorrektur anstreben (Tropie spricht oft auf die Brille an).")
-            }
-            if (motil == "Eso-Phorie" && sa0 > 0.5) {
-                e.beg.add("Eso-Phorie bei Hyperopie: Korrektur entlastet Akkommodation und Konvergenz.")
-            }
-            if ((motil == "Exotropie" || motil == "Exo-Phorie") && sa0 < -0.25) {
-                e.beg.add("Myopie bei Exo-Abweichung: nicht unterkorrigieren (Akkommodation unterstützt die Fusion).")
-            }
-            if (motil == "Andere Tropie") {
-                e.hin.add(Hinweis(0, "Tropie: Prismenbedarf und orthoptische Abklärung beachten."))
-            }
-            if (amblyAuge) {
-                e.beg.add("Amblyopie auf diesem Auge: volle Korrektur, Visusverlauf kontrollieren.")
             }
 
             // Erwachsene (und unbekanntes Alter): Vergleich mit Vorbrille
@@ -482,33 +479,13 @@ object RxBrille {
                 val sprung = abs(dM) >= 1.0 || dZyl >= 0.75 || (rot != null && rot >= 10 && abs(adj.z) >= 1.0)
                 if (sprung) {
                     teil = RxMath.mitte(alt, adj, 0.5)
-                    if (vertr == "Beschwerden") {
-                        e.hin.add(Hinweis(1, "Deutliche Änderung bei Beschwerden mit der Vorbrille: Teilanpassung empfohlen."))
-                    } else {
-                        e.hin.add(Hinweis(1, "Deutliche Änderung gegenüber der Vorbrille: Eingewöhnung einplanen, ggf. Teilanpassung."))
-                    }
+                    e.hin.add(Hinweis(1, "Deutliche Änderung gegenüber der Vorbrille: Eingewöhnung einplanen – Teilanpassung (50 %) siehe oben als Alternative."))
                     if (schraeg) {
                         e.hin.add(Hinweis(1, "Schräge Achse (${adj.a}°) bei Zylinder ≥ 1,00 dpt: verzerrungsempfindlich – Achsenänderung nur bei Visusgewinn."))
                     }
-                } else if (vertr == "Gut") {
-                    e.beg.add("Änderung gering und Vorbrille gut vertragen – volle Korrektur sollte problemlos sein.")
-                } else if (vertr == "Beschwerden") {
-                    e.hin.add(Hinweis(1, "Beschwerden mit der Vorbrille bei kleiner Änderung: Ursache abklären (Zentrierung, Gläser, Nahbereich, Binokularsehen)."))
                 }
             } else if (!kind && schraeg) {
                 e.hin.add(Hinweis(0, "Schräge Achse (${adj.a}°) bei Zylinder ≥ 1,00 dpt: Eingewöhnung möglich."))
-            }
-
-            // Visus
-            val vSc = RxMath.zahl(f["vSc_${e.seite}"])
-            val vCc = RxMath.zahl(f["vCc_${e.seite}"])
-            if (vCc != null) {
-                if (vCc < 0.8 && (alter == null || alter >= 4.0)) {
-                    e.hin.add(Hinweis(1, "Visus cc ${RxFmt.p(vCc)}: reduziert – Amblyopie/organische Ursache abklären, Refraktion kontrollieren."))
-                }
-                if (vSc != null && vCc + 0.001 < vSc) {
-                    e.hin.add(Hinweis(1, "Visus cc schlechter als sc – Werte prüfen."))
-                }
             }
 
             // Runden (0,25 dpt, Achse ganze Grad)
@@ -523,19 +500,229 @@ object RxBrille {
             ergebnisse.add(AugeErgebnis(fin, e.basisName, e.beg, e.hin, teilAnz, nah, addFinal))
         }
 
-        // ---------- HSA-Hinweis ----------
-        val maxPow = augen.mapNotNull { it.basis }.map { max(abs(it.s), abs(it.s + it.z)) }.maxOrNull()
-        if (maxPow != null && maxPow >= 4.0) {
-            val hsaTxt = (f["hsa"] ?: "").trim()
-            val hz = RxMath.zahl(hsaTxt)
-            val stufe = if (maxPow >= 5.0) 1 else 0
-            if (hsaTxt.isEmpty()) {
-                allg.add(Hinweis(stufe, "Höchste Brechkraft ${RxFmt.p(maxPow)} dpt: HSA nicht angegeben (Standard ${cfg.hsaBrilleMm.toInt()} mm angenommen) – ab ±4 dpt wirkt sich der Scheitelabstand klinisch aus, besonders bei der Umrechnung auf Kontaktlinsen."))
-            } else if (hz == null || hz < 5.0 || hz > 25.0) {
-                allg.add(Hinweis(1, "HSA nicht plausibel (5–25 mm erwartet)."))
+        return BrillenErgebnis(ergebnisse[0], ergebnisse[1], allg.sortedByDescending { it.stufe }, addRoh)
+    }
+}
+
+// ---------------------------------------------------------------
+// Kontaktlinsen (rechnet aus dem Brillenvorschlag)
+// ---------------------------------------------------------------
+
+object RxKontaktlinse {
+
+    private val torikStufen = doubleArrayOf(0.75, 1.25, 1.75, 2.25, 2.75)
+
+    // Scheitelbrechwert-Umrechnung: F_neu = F / (1 − Δd · F), Δd = HSA_Brille − HSA_Linse (in Metern)
+    private fun vertex(fBrille: Double, d: Double): Double = fBrille / (1.0 - d * fBrille)
+
+    // Sphäre der Kontaktlinse: 0,25er-Stufen bis ±6,00 dpt, darüber 0,50er-Stufen
+    private fun rundeSph(x: Double): Double {
+        if (abs(x) <= 6.0) return RxMath.runde025(x)
+        val r = floor(abs(x) * 2.0 + 0.5) / 2.0
+        return if (x < 0) -r else r
+    }
+
+    private fun torikZyl(zAbs: Double): Double {
+        var best = torikStufen[0]
+        for (s in torikStufen) {
+            if (abs(s - zAbs) <= abs(best - zAbs)) best = s
+        }
+        return best
+    }
+
+    private fun achse10(a: Int): Int {
+        var ax = (Math.round(a / 10.0) * 10).toInt()
+        if (ax <= 0) ax = 180
+        if (ax > 180) ax = 180
+        return ax
+    }
+
+    private fun addKategorie(add: Double): String {
+        val name = when {
+            add <= 1.25 -> "Low (niedrig)"
+            add <= 1.75 -> "Medium (mittel)"
+            else -> "High (hoch)"
+        }
+        return "$name · Add ${RxFmt.d(add)} dpt"
+    }
+
+    fun berechne(f: Map<String, String>, cfg: RechnerKonfig, brille: BrillenErgebnis): KontaktlinsenErgebnis {
+        val allg = mutableListOf<Hinweis>()
+        val wunsch = f["clWunsch"] ?: ""
+        val multi = wunsch == "Multifokal"
+        val mono = wunsch == "Monovision"
+        val dominantTxt = f["dominant"]
+        val domR = dominantTxt != "L"
+
+        // Scheitelabstand der Brille
+        val hsaTxt = (f["hsa"] ?: "").trim()
+        var hsa = cfg.hsaBrilleMm
+        if (hsaTxt.isNotEmpty()) {
+            val h = RxMath.zahl(hsaTxt)
+            if (h == null || h < 0.0 || h > 25.0) {
+                allg.add(Hinweis(1, "HSA nicht plausibel (0–25 mm) – Standard ${cfg.hsaBrilleMm.toInt()} mm verwendet."))
+            } else {
+                hsa = h
             }
         }
+        val d = hsa / 1000.0
 
-        return BrillenErgebnis(ergebnisse[0], ergebnisse[1], allg.sortedByDescending { it.stufe })
+        val add = brille.addRoh
+        if ((multi || mono) && add == null) {
+            allg.add(Hinweis(1, "Für Multifokal/Monovision fehlt die Addition – bitte eintragen. Bis dahin ist die Fernkorrektur berechnet."))
+        }
+        if (mono && add != null && dominantTxt == null) {
+            allg.add(Hinweis(1, "Dominantes Auge nicht gewählt – rechts als dominant angenommen."))
+        }
+
+        val ergebnisse = mutableListOf<LinsenErgebnis?>()
+        var maxPowGesamt = 0.0
+        for (idx in 0..1) {
+            val ba = if (idx == 0) brille.rechts else brille.links
+            val br = ba?.rx
+            if (br == null) {
+                ergebnisse.add(null)
+                continue
+            }
+            val seite = if (idx == 0) "R" else "L"
+            val beg = mutableListOf<String>()
+            val hin = mutableListOf<Hinweis>()
+
+            // ---- Umrechnung auf die Hornhautebene ----
+            val s = br.s
+            val zs = br.s + br.z
+            val sCl = vertex(s, d)
+            val gesCl = vertex(zs, d)
+            val zCl = gesCl - sCl
+            val zAbs = abs(zCl)
+            val sae = RxMath.sae(br)
+            val saeCl = vertex(sae, d)
+            val maxPow = max(abs(s), abs(zs))
+            if (maxPow > maxPowGesamt) maxPowGesamt = maxPow
+
+            beg.add(
+                "Brillenvorschlag ${RxFmt.rx(br, false)} auf die Hornhautebene umgerechnet (HSA ${hsa.toInt()} mm → 0 mm): " +
+                    "Sph ${RxFmt.d(s)} → ${RxFmt.d(sCl)}, zweiter Hauptschnitt ${RxFmt.d(zs)} → ${RxFmt.d(gesCl)}, " +
+                    "Zylinder ${RxFmt.d(br.z)} → ${RxFmt.d(zCl)} dpt."
+            )
+            beg.add(
+                if (maxPow >= 4.0) "Bei ${RxFmt.p(maxPow)} dpt ist die HSA-Korrektur klinisch relevant."
+                else "Unter 4 dpt ist der Effekt der HSA-Korrektur gering."
+            )
+
+            // ---- Linsentyp ----
+            val schwelle = cfg.zylSchwelleTorisch
+            val torisch = zAbs >= schwelle - 1e-9 && zAbs > 0.0
+            if (torisch) {
+                beg.add("Torische Linse: Zylinder auf Hornhautebene ${RxFmt.p(zAbs)} dpt ≥ Schwelle ${RxFmt.p(schwelle)} dpt (Einstellung ⚙).")
+            } else {
+                beg.add("Sphärische Linse über das sphärische Äquivalent: SÄ ${RxFmt.d(sae)} → ${RxFmt.d(saeCl)} dpt.")
+                if (zAbs >= 0.75) {
+                    hin.add(Hinweis(1, "Restzylinder ${RxFmt.p(zAbs)} dpt (Grauzone) bleibt unkorrigiert – bei Visus- oder Komfortproblemen torische Linse erwägen."))
+                } else if (zAbs >= 0.5) {
+                    hin.add(Hinweis(0, "Restzylinder ${RxFmt.p(zAbs)} dpt bleibt unkorrigiert."))
+                }
+            }
+
+            // ---- Presbyopie: Multifokal / Monovision ----
+            val multiFokal = multi && add != null
+            val nahAuge = mono && add != null && ((idx == 0 && !domR) || (idx == 1 && domR))
+            val fernAugeMono = mono && add != null && !nahAuge
+
+            var bs = if (torisch) sCl else saeCl
+            val bz = if (torisch) zCl else 0.0
+            val ba2 = if (torisch) br.a else 0
+            if (nahAuge && add != null) {
+                bs += add
+                beg.add("Monovision: ${if (idx == 0) "rechtes" else "linkes"} Auge ist nicht dominant und bekommt die Nahkorrektur (Fernwert + Add ${RxFmt.d(add)} dpt).")
+                hin.add(Hinweis(0, "Monovision: Stereosehen und Kontrast können leicht nachlassen – Probetragen empfohlen."))
+            } else if (fernAugeMono) {
+                beg.add("Monovision: ${if (idx == 0) "rechtes" else "linkes"} Auge ist dominant und bekommt die Fernkorrektur.")
+            }
+
+            // ---- Runden auf lieferbare Stufen ----
+            val sOut = rundeSph(bs)
+            var zOut = 0.0
+            var aOut = 0
+            if (torisch) {
+                zOut = -torikZyl(abs(bz))
+                aOut = achse10(ba2)
+            }
+            val rxOut = Rx(sOut, zOut, aOut)
+            beg.add(
+                "Auf übliche Linsenstufen gerundet (Sph 0,25 dpt bis ±6,00, darüber 0,50 dpt" +
+                    (if (torisch) "; Zylinder −0,75/−1,25/−1,75/−2,25/−2,75; Achse in 10°-Schritten" else "") +
+                    ") – die genauen Stufen sind herstellerabhängig."
+            )
+
+            // ---- Typ-Bezeichnung ----
+            val typ = when {
+                multiFokal && torisch -> "Multifokal torisch"
+                multiFokal -> "Multifokal"
+                nahAuge && torisch -> "Monovision – Nahlinse (torisch)"
+                nahAuge -> "Monovision – Nahlinse"
+                fernAugeMono && torisch -> "Monovision – Fernlinse (torisch)"
+                fernAugeMono -> "Monovision – Fernlinse"
+                torisch -> "Torisch"
+                else -> "Sphärisch"
+            }
+            var addKat: String? = null
+            if (multiFokal && add != null) {
+                addKat = addKategorie(add)
+                beg.add("Multifokal: Add ${RxFmt.d(add)} dpt entspricht der Stufe ${addKat.substringBefore(" ·")} – Bezeichnungen und Grenzen sind herstellerabhängig; am dominanten Auge eher die niedrigere Stufe.")
+                hin.add(Hinweis(0, "Multifokal: Kompromisse bei Kontrast und Nachtsicht (Halos/Glare) besprechen, Eingewöhnung einplanen."))
+            }
+
+            // ---- Hinweise zur Linse ----
+            if (abs(sOut) > 10.0) {
+                hin.add(Hinweis(1, "Brechkraft über ±10 dpt: Standardserien enden meist früher – Sonderanfertigung oder Alternative prüfen."))
+            }
+            if (torisch && abs(zCl) > 3.0) {
+                hin.add(Hinweis(1, "Zylinder ${RxFmt.p(zAbs)} dpt liegt über der üblichen Serie (−2,75) – Sonderanfertigung nötig."))
+            }
+            if (torisch && ((br.a in 21..69) || (br.a in 111..159))) {
+                hin.add(Hinweis(1, "Schräge Achse (${br.a}°): Lagestabilität/Rotation der Probelinse besonders genau prüfen."))
+            }
+            if (torisch) {
+                hin.add(Hinweis(0, "Probelinse einsetzen, Rotation nach 10–15 Minuten beurteilen und die Achse nach der LARS-Regel (Left Add, Right Subtract) korrigieren."))
+            }
+
+            // ---- Keratometrie (optional) ----
+            val rF = RxMath.zahl(f["kFlach_$seite"])
+            val rS = RxMath.zahl(f["kSteil_$seite"])
+            if (rF != null && rS != null) {
+                if (rF < 5.0 || rF > 10.0 || rS < 5.0 || rS > 10.0) {
+                    hin.add(Hinweis(1, "Keratometrie-Radien nicht plausibel (5,0–10,0 mm erwartet) – Eingabe prüfen."))
+                } else {
+                    val kF = 337.5 / max(rF, rS)
+                    val kS = 337.5 / min(rF, rS)
+                    val kz = kS - kF
+                    beg.add("Hornhaut: flach ${RxFmt.p(kF)} dpt, steil ${RxFmt.p(kS)} dpt → Hornhautzylinder ${RxFmt.p(kz)} dpt.")
+                    if (kz < 0.5 && zAbs >= schwelle) {
+                        hin.add(Hinweis(0, "Astigmatismus überwiegend lentikulär (Hornhautzylinder nur ${RxFmt.p(kz)} dpt): weiche torische Linse nötig, eine formstabile Linse würde ihn nicht korrigieren."))
+                    } else if (kz >= 0.75 && abs(zAbs - kz) <= 0.5) {
+                        hin.add(Hinweis(0, "Astigmatismus überwiegend korneal: eine formstabile sphärische Linse korrigiert ihn über die Tränenlinse."))
+                    }
+                    if (abs(zAbs - kz) > 1.0) {
+                        hin.add(Hinweis(1, "Hornhautzylinder (${RxFmt.p(kz)} dpt) und Refraktionszylinder (${RxFmt.p(zAbs)} dpt) weichen um mehr als 1,00 dpt ab – Messungen und Achsen prüfen."))
+                    }
+                    if (kS >= 48.0 || kz >= 3.0) {
+                        hin.add(Hinweis(2, "Steil-K ≥ 48 dpt oder hoher Hornhautzylinder: Keratokonus/irreguläre Hornhaut ausschließen (Topografie) – ggf. formstabile Linse."))
+                    }
+                }
+            } else if (rF != null || rS != null) {
+                hin.add(Hinweis(1, "Keratometrie unvollständig – flachen und steilen Radius eintragen."))
+            }
+
+            ergebnisse.add(LinsenErgebnis(typ, rxOut, addKat, beg, hin))
+        }
+
+        if (maxPowGesamt >= 4.0 && hsaTxt.isEmpty()) {
+            allg.add(Hinweis(if (maxPowGesamt >= 5.0) 1 else 0, "HSA nicht angegeben – Standard ${cfg.hsaBrilleMm.toInt()} mm angenommen. Ab ±4 dpt wirkt sich der Scheitelabstand klinisch aus."))
+        }
+        if (ergebnisse.all { it == null }) {
+            allg.add(Hinweis(0, "Es liegt noch kein Brillenvorschlag vor – trage zuerst die Refraktionswerte im Reiter „Brillenrezept“ ein."))
+        }
+        return KontaktlinsenErgebnis(ergebnisse[0], ergebnisse[1], allg.sortedByDescending { it.stufe })
     }
 }

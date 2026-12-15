@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
     // Obere Navigation: 0 = Wissen, 1 = Brillenrechner, 2 = Lernen
     private var mainTab = 0
     private val brillenScreen by lazy { BrillenrechnerScreen(this) }
+    private val wissenScreen by lazy { WissenScreen(this) }
     private var swipeEnabled = false
     private var gestureDetector: GestureDetector? = null
 
@@ -125,8 +126,8 @@ class MainActivity : AppCompatActivity() {
     val kSecondary = 1
     private val kSuccess = 2
     private val kDanger = 3
-    private val kDangerSoft = 4
-    private val kGhost = 5
+    val kDangerSoft = 4
+    val kGhost = 5
     private val kGhostRed = 6
 
     private val mp = ViewGroup.LayoutParams.MATCH_PARENT
@@ -154,6 +155,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        mainTab = getSharedPreferences("quackmed_ui", MODE_PRIVATE).getInt("tab", 0).coerceIn(0, 2)
         showCategoryScreen()
     }
 
@@ -170,7 +172,9 @@ class MainActivity : AppCompatActivity() {
             2 -> leaveLearning()
             1 -> showCategoryScreen()
             0 -> {
-                if (selectionMode) {
+                if (mainTab == 0 && wissenScreen.onBack()) {
+                    // vom Reiter "Wissen" selbst behandelt
+                } else if (selectionMode) {
                     exitSelection()
                 } else if (mainTab != 0) {
                     mainTab = 0
@@ -205,7 +209,7 @@ class MainActivity : AppCompatActivity() {
         return d
     }
 
-    private fun ripple(base: Drawable, radiusDp: Int): Drawable {
+    fun ripple(base: Drawable, radiusDp: Int): Drawable {
         val mask = rounded(Color.WHITE, radiusDp)
         return RippleDrawable(ColorStateList.valueOf(Color.parseColor("#30FFFFFF")), base, mask)
     }
@@ -541,7 +545,7 @@ class MainActivity : AppCompatActivity() {
         when (mainTab) {
             1 -> showBrillenrechner()
             2 -> showLernenScreen()
-            else -> showWissenScreen()
+            else -> showWissenTab()
         }
     }
 
@@ -550,6 +554,7 @@ class MainActivity : AppCompatActivity() {
         selectionMode = false
         selected.clear()
         mainTab = i
+        getSharedPreferences("quackmed_ui", MODE_PRIVATE).edit().putInt("tab", i).apply()
         showCategoryScreen()
     }
 
@@ -588,61 +593,17 @@ class MainActivity : AppCompatActivity() {
         setContentView(brillenScreen.build())
     }
 
-    // Reiter "Lernen": Zufall, Nicht gewusst, Vertiefen und Lernen nach Kategorie
-    private fun showLernenScreen() {
+    // Reiter "Wissen": Nachschlagewerk (eigene Klasse WissenScreen)
+    private fun showWissenTab() {
         screen = 0
         swipeEnabled = false
         selectionMode = false
         selected.clear()
-        val root = newRoot()
-        addTopNav(root)
-
-        root.addView(label("Lernen", 24f, cText, true), lp(mp, wc, 0f, 0, 12, 0, 2))
-        val known = allCards.count { it.gewusst }
-        val unknown = allCards.count { it.nichtGewusst }
-        val favCount = allCards.count { it.favorit }
-        root.addView(
-            label("${allCards.size} Karten · $known gewusst · $unknown nicht gewusst", 13f, cTextDim),
-            lp(mp, wc, 0f, 0, 0, 0, 14)
-        )
-
-        val row1 = LinearLayout(this)
-        row1.orientation = LinearLayout.HORIZONTAL
-        row1.addView(makeButton("Zufall (Alle)", kPrimary) { startLearning("ALLE", null) }, lp(0, wc, 1f, 0, 0, 6, 0))
-        row1.addView(makeButton("Nicht gewusst ($unknown)", kSecondary) { startLearning("NG", null) }, lp(0, wc, 1f, 6, 0, 0, 0))
-        root.addView(row1, lp(mp, wc, 0f, 0, 0, 0, 10))
-        root.addView(
-            makeButton("Vertiefen ☆ ($favCount)", kSecondary) { startLearning("FAV", null) },
-            lp(mp, wc, 0f, 0, 0, 0, 16)
-        )
-
-        val head = label("NACH KATEGORIE LERNEN", 11f, cPrimaryLight, true)
-        head.letterSpacing = 0.06f
-        root.addView(head, lp(mp, wc, 0f, 2, 0, 0, 8))
-
-        val scroll = ScrollView(this)
-        scroll.isVerticalScrollBarEnabled = false
-        val list = LinearLayout(this)
-        list.orientation = LinearLayout.VERTICAL
-        scroll.addView(list)
-        val categories = allCategories()
-        if (categories.isEmpty()) {
-            list.addView(messageView("Noch keine Karten vorhanden. Importiere Karten im Reiter „Wissen“."))
-        }
-        for (cat in categories) {
-            val cards = allCards.filter { it.kategorie == cat }
-            val k = cards.count { it.gewusst }
-            list.addView(
-                listRow(cat, "${cards.size} Karten · $k gewusst", false) { showSubScreen(cat) },
-                lp(mp, wc, 0f, 0, 0, 0, 10)
-            )
-        }
-        root.addView(scroll, lp(mp, 0, 1f))
-        setContentView(root)
+        setContentView(wissenScreen.build())
     }
 
-    // Reiter "Wissen": bisheriger Startbildschirm mit Kategorien, Suche, Import und Backup
-    private fun showWissenScreen() {
+    // Reiter "Lernen": der bisherige Startbildschirm (Zufall, Nicht gewusst, Suche, Kategorien, Import, Backup)
+    private fun showLernenScreen() {
         screen = 0
         swipeEnabled = false
         val root = newRoot()
@@ -661,6 +622,13 @@ class MainActivity : AppCompatActivity() {
         titleCol.addView(label("Augenheilkunde · Lernkarten", 13f, cTextDim))
         header.addView(titleCol)
         root.addView(header, lp(mp, wc, 0f, 0, 12, 0, 16))
+
+        val ngCount = allCards.count { it.nichtGewusst }
+        val row1 = LinearLayout(this)
+        row1.orientation = LinearLayout.HORIZONTAL
+        row1.addView(makeButton("Zufall (Alle)", kPrimary) { startLearning("ALLE", null) }, lp(0, wc, 1f, 0, 0, 6, 0))
+        row1.addView(makeButton("Nicht gewusst ($ngCount)", kSecondary) { startLearning("NG", null) }, lp(0, wc, 1f, 6, 0, 0, 0))
+        root.addView(row1, lp(mp, wc, 0f, 0, 0, 0, 10))
 
         val searchRow = LinearLayout(this)
         searchRow.orientation = LinearLayout.HORIZONTAL

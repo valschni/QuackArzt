@@ -17,6 +17,7 @@ import android.widget.Toast
 import org.json.JSONObject
 
 // Brillenrechner: Eingabefelder, Live-Berechnung, Standardwerte.
+// Es gibt nur Felder, die das Ergebnis wirklich verändern.
 // Der aktuelle Fall und die Standardwerte bleiben lokal auf dem Handy gespeichert.
 class BrillenrechnerScreen(private val a: MainActivity) {
 
@@ -31,6 +32,14 @@ class BrillenrechnerScreen(private val a: MainActivity) {
     private var resultBox: LinearLayout? = null
     private var stickyBox: LinearLayout? = null
     private var scroll: ScrollView? = null
+
+    // Bereiche, die nur bei Bedarf sichtbar sind
+    private var kinderBox: View? = null
+    private var vorbrilleBox: View? = null
+    private var naeheBox: View? = null
+    private var skiaBox: View? = null
+    private var monoBox: View? = null
+    private var addClBox: View? = null
 
     init {
         loadFall()
@@ -59,7 +68,7 @@ class BrillenrechnerScreen(private val a: MainActivity) {
 
     private fun saveFall() {
         try {
-            prefs.edit().putString("fall", JSONObject(f as Map<*, *>).toString()).apply()
+            prefs.edit().putString("fall", JSONObject(f).toString()).apply()
         } catch (e: Exception) {
             // Speichern ist nur eine Komfortfunktion – ein Fehler darf die App nicht stören
         }
@@ -73,7 +82,8 @@ class BrillenrechnerScreen(private val a: MainActivity) {
             pluszylinder = prefs.getBoolean("cfg_plus", d.pluszylinder),
             tonusabzug = prefs.getString("cfg_tonus", null)?.toDoubleOrNull() ?: d.tonusabzug,
             teilkorrAbzug = prefs.getString("cfg_teilabz", null)?.toDoubleOrNull() ?: d.teilkorrAbzug,
-            teilkorrSchwelle = prefs.getString("cfg_teilschw", null)?.toDoubleOrNull() ?: d.teilkorrSchwelle
+            teilkorrSchwelle = prefs.getString("cfg_teilschw", null)?.toDoubleOrNull() ?: d.teilkorrSchwelle,
+            zylSchwelleTorisch = prefs.getString("cfg_torik", null)?.toDoubleOrNull() ?: d.zylSchwelleTorisch
         )
     }
 
@@ -85,6 +95,7 @@ class BrillenrechnerScreen(private val a: MainActivity) {
             .putString("cfg_tonus", cfg.tonusabzug.toString())
             .putString("cfg_teilabz", cfg.teilkorrAbzug.toString())
             .putString("cfg_teilschw", cfg.teilkorrSchwelle.toString())
+            .putString("cfg_torik", cfg.zylSchwelleTorisch.toString())
             .apply()
     }
 
@@ -97,8 +108,6 @@ class BrillenrechnerScreen(private val a: MainActivity) {
     // ---------------------------------------------------------------
 
     fun build(): View {
-        if (!f.containsKey("alterEinheit")) f["alterEinheit"] = "Jahre"
-
         val root = a.newRoot()
         a.addTopNav(root)
 
@@ -132,7 +141,13 @@ class BrillenrechnerScreen(private val a: MainActivity) {
         content.orientation = LinearLayout.VERTICAL
         sc.addView(content)
 
-        if (modus == 0) buildBrilleForm(content) else buildClInfo(content)
+        kinderBox = null
+        vorbrilleBox = null
+        naeheBox = null
+        skiaBox = null
+        monoBox = null
+        addClBox = null
+        if (modus == 0) buildBrilleForm(content) else buildClForm(content)
 
         val rb = LinearLayout(a)
         rb.orientation = LinearLayout.VERTICAL
@@ -149,6 +164,7 @@ class BrillenrechnerScreen(private val a: MainActivity) {
         stickyBox = sticky
         root.addView(sticky, a.lp(mp, wc, 0f, 0, 8, 0, 0))
 
+        updateSichtbarkeit()
         render()
         return root
     }
@@ -171,6 +187,23 @@ class BrillenrechnerScreen(private val a: MainActivity) {
             a.setContentView(build())
             true
         }
+    }
+
+    // Blendet Bereiche ein oder aus, je nachdem ob sie das Ergebnis beeinflussen können
+    private fun istKind(): Boolean {
+        val az = RxMath.zahl(f["alter"])
+        return az != null && az >= 0.0 && az < 18.0
+    }
+
+    private fun updateSichtbarkeit() {
+        val kind = istKind()
+        kinderBox?.visibility = if (kind) View.VISIBLE else View.GONE
+        vorbrilleBox?.visibility = if (kind) View.GONE else View.VISIBLE
+        naeheBox?.visibility = if (kind) View.GONE else View.VISIBLE
+        skiaBox?.visibility = if (f["methode"] == "Skiaskopie") View.VISIBLE else View.GONE
+        val wunsch = f["clWunsch"]
+        monoBox?.visibility = if (wunsch == "Monovision") View.VISIBLE else View.GONE
+        addClBox?.visibility = if (wunsch == "Multifokal" || wunsch == "Monovision") View.VISIBLE else View.GONE
     }
 
     // ---------------------------------------------------------------
@@ -293,76 +326,76 @@ class BrillenrechnerScreen(private val a: MainActivity) {
         }
     }
 
-    private fun visusBlock(parent: LinearLayout) {
-        spalten(parent, listOf("Visus sc", "Visus cc"), listOf(1f, 1f))
-        for (seite in listOf("R", "L")) {
-            val row = augenZeile(seite)
-            row.addView(numEdit("vSc_$seite", "z. B. 0,5", false, true), a.lp(0, wc, 1f, 0, 0, 4, 0))
-            row.addView(numEdit("vCc_$seite", "z. B. 1,0", false, true), a.lp(0, wc, 1f, 2, 0, 0, 0))
-            parent.addView(row, a.lp(mp, wc, 0f, 0, 0, 0, 6))
-        }
-    }
-
     private fun buildBrilleForm(content: LinearLayout) {
         val zylHinweis = if (cfg.pluszylinder) "Zylinder ohne Vorzeichen = Pluszylinder" else "Zylinder ohne Vorzeichen = Minuszylinder"
 
         val s1 = section(content, "Patient", "Alle Felder sind optional – leer lassen, was nicht vorliegt.")
-        cap(s1, "Alter")
-        val ar = LinearLayout(a)
-        ar.orientation = LinearLayout.HORIZONTAL
-        ar.gravity = Gravity.CENTER_VERTICAL
-        ar.addView(numEdit("alter", "z. B. 8", false, true), a.lp(0, wc, 1f, 0, 0, 8, 0))
-        val unit = LinearLayout(a)
-        unit.orientation = LinearLayout.VERTICAL
-        chipGrid(unit, f, "alterEinheit", listOf("Jahre", "Monate"), 2) { changed() }
-        ar.addView(unit, a.lp(0, wc, 1.5f))
-        s1.addView(ar, a.lp(mp, wc))
+        cap(s1, "Alter (Jahre)")
+        s1.addView(numEdit("alter", "z. B. 8", false, true), a.lp(mp, wc))
 
-        val s2 = section(content, "Messung")
+        val s2 = section(content, "Objektive Messung", "Bei Skiaskopie die Bruttowerte eintragen. $zylHinweis.")
         cap(s2, "Messmethode")
         chipGrid(s2, f, "methode", listOf("Autorefraktor", "Skiaskopie"), 2) { changed() }
-        cap(s2, "Skiaskopie-Arbeitsabstand (m)")
-        s2.addView(numEdit("skiaAbstand", "Standard ${RxFmt.p(cfg.skiaAbstandM)}", false, true), a.lp(mp, wc))
-        cap(s2, "Zykloplegie")
-        chipGrid(s2, f, "zyklo", listOf("Ja", "Nein"), 2) { changed() }
+        val skia = LinearLayout(a)
+        skia.orientation = LinearLayout.VERTICAL
+        cap(skia, "Skiaskopie-Arbeitsabstand (m)")
+        skia.addView(numEdit("skiaAbstand", "Standard ${RxFmt.p(cfg.skiaAbstandM)}", false, true), a.lp(mp, wc))
+        s2.addView(skia)
+        skiaBox = skia
+        cap(s2, "Zykloplegie durchgeführt (Tonusabzug)")
+        chipGrid(s2, f, "zyklo", listOf("Ja"), 3) { changed() }
+        rxBlock(s2, "o")
 
-        val s3 = section(content, "Objektive Messung", "Bei Skiaskopie die Bruttowerte eintragen. $zylHinweis.")
-        rxBlock(s3, "o")
+        val s3 = section(content, "Subjektive Refraktion", "$zylHinweis. Hat Vorrang vor objektiven Werten.")
+        rxBlock(s3, "s")
 
-        val s4 = section(content, "Subjektive Refraktion", zylHinweis + ".")
-        rxBlock(s4, "s")
-        visusBlock(s4)
+        val s4 = section(content, "Kinder (unter 18 Jahren)", "Beides verhindert die Teilkorrektur bei Hyperopie.")
+        cap(s4, "Manifestes Schielen")
+        chipGrid(s4, f, "schielen", listOf("Ja"), 3) { changed() }
+        cap(s4, "Amblyopie")
+        chipGrid(s4, f, "ambly", listOf("Ja"), 3) { changed() }
+        kinderBox = s4
 
-        val s5 = section(content, "Motilität / Binokularsehen")
-        cap(s5, "Befund")
-        chipGrid(s5, f, "motil", listOf("Orthophor", "Eso-Phorie", "Exo-Phorie", "Esotropie", "Exotropie", "Andere Tropie"), 3) { changed() }
-        cap(s5, "Amblyopie")
-        chipGrid(s5, f, "ambly", listOf("Keine", "Rechts", "Links", "Beide"), 4) { changed() }
+        val s5 = section(content, "Bestehende Brille", "Daraus ergeben sich Vergleich und Teilanpassung.")
+        rxBlock(s5, "b")
+        vorbrilleBox = s5
 
-        val s6 = section(content, "Bestehende Brille")
-        rxBlock(s6, "b")
-        cap(s6, "Verträglichkeit")
-        chipGrid(s6, f, "vertr", listOf("Gut", "Beschwerden"), 2) { changed() }
-        cap(s6, "Hornhautscheitelabstand der Brille (mm)")
-        s6.addView(numEdit("hsa", "Standard ${cfg.hsaBrilleMm.toInt()}", false, true), a.lp(mp, wc))
-
-        val s7 = section(content, "Nähe / Presbyopie")
-        cap(s7, "Addition (dpt)")
-        s7.addView(numEdit("add", "z. B. 2,00", false, true), a.lp(mp, wc))
-        cap(s7, "Arbeits-/Leseabstand (cm)")
-        s7.addView(numEdit("arbeitsabstand", "z. B. 40", false, true), a.lp(mp, wc))
+        val s6 = section(content, "Nähe / Presbyopie")
+        cap(s6, "Addition (dpt)")
+        s6.addView(numEdit("add", "z. B. 2,00", false, true), a.lp(mp, wc))
+        cap(s6, "Arbeits-/Leseabstand (cm) – nur zusammen mit Add")
+        s6.addView(numEdit("arbeitsabstand", "z. B. 40", false, true), a.lp(mp, wc))
+        naeheBox = s6
     }
 
-    private fun buildClInfo(content: LinearLayout) {
-        val s = section(content, "Kontaktlinsen", "Folgt in der nächsten Lieferung")
-        s.addView(
-            a.messageView(
-                "Hier kommt die Kontaktlinsen-Berechnung: Umrechnung auf die Hornhautebene (HSA), " +
-                    "Auswahl sphärisch / torisch / multifokal und der Button „Kontaktlinse aus diesen Werten berechnen“. " +
-                    "Deine Eingaben im Reiter „Brillenrezept“ bleiben erhalten und werden dann übernommen."
-            ),
-            a.lp(mp, wc, 0f, 0, 8, 0, 0)
-        )
+    private fun buildClForm(content: LinearLayout) {
+        val s1 = section(content, "Tragewunsch", "Ohne Auswahl wird die Fernkorrektur berechnet. Basis ist der Brillenvorschlag aus dem Reiter „Brillenrezept“.")
+        chipGrid(s1, f, "clWunsch", listOf("Multifokal", "Monovision"), 2) { changed() }
+        val mono = LinearLayout(a)
+        mono.orientation = LinearLayout.VERTICAL
+        cap(mono, "Dominantes Auge")
+        chipGrid(mono, f, "dominant", listOf("R", "L"), 2) { changed() }
+        s1.addView(mono)
+        monoBox = mono
+        val addBox = LinearLayout(a)
+        addBox.orientation = LinearLayout.VERTICAL
+        cap(addBox, "Addition (dpt)")
+        addBox.addView(numEdit("add", "z. B. 2,00", false, true), a.lp(mp, wc))
+        s1.addView(addBox)
+        addClBox = addBox
+
+        val s2 = section(content, "Brille", "Der Scheitelabstand fließt in die Umrechnung auf die Hornhautebene ein.")
+        cap(s2, "Hornhautscheitelabstand der Brille (mm)")
+        s2.addView(numEdit("hsa", "Standard ${cfg.hsaBrilleMm.toInt()}", false, true), a.lp(mp, wc))
+
+        val s3 = section(content, "Hornhaut (optional)", "Radien aus der Keratometrie ergeben Hornhautzylinder und Hinweise (Keratokonus, Linsentyp).")
+        spalten(s3, listOf("Flach (mm)", "Steil (mm)"), listOf(1f, 1f))
+        for (seite in listOf("R", "L")) {
+            val row = augenZeile(seite)
+            row.addView(numEdit("kFlach_$seite", "7,80", false, true), a.lp(0, wc, 1f, 0, 0, 4, 0))
+            row.addView(numEdit("kSteil_$seite", "7,60", false, true), a.lp(0, wc, 1f, 2, 0, 0, 0))
+            s3.addView(row, a.lp(mp, wc, 0f, 0, 0, 0, 6))
+        }
     }
 
     // ---------------------------------------------------------------
@@ -371,6 +404,7 @@ class BrillenrechnerScreen(private val a: MainActivity) {
 
     private fun changed() {
         saveFall()
+        updateSichtbarkeit()
         render()
     }
 
@@ -379,11 +413,22 @@ class BrillenrechnerScreen(private val a: MainActivity) {
         val sticky = stickyBox ?: return
         rb.removeAllViews()
         sticky.removeAllViews()
-        if (modus != 0) {
-            sticky.visibility = View.GONE
-            return
-        }
+        if (modus == 0) renderBrille(rb, sticky) else renderKontaktlinse(rb, sticky)
+    }
 
+    private fun titelZeile(rb: LinearLayout, text: String) {
+        val titel = a.label(text, 11f, a.cPrimaryLight, true)
+        titel.letterSpacing = 0.06f
+        rb.addView(titel, a.lp(mp, wc, 0f, 2, 4, 0, 8))
+    }
+
+    private fun fussZeile(rb: LinearLayout, text: String) {
+        val foot = a.label(text, 11.5f, a.cTextFaint)
+        foot.setLineSpacing(a.dp(2).toFloat(), 1f)
+        rb.addView(foot, a.lp(mp, wc, 0f, 2, 4, 2, 0))
+    }
+
+    private fun renderBrille(rb: LinearLayout, sticky: LinearLayout) {
         val res: BrillenErgebnis = try {
             RxBrille.berechne(f, cfg)
         } catch (e: Exception) {
@@ -392,9 +437,7 @@ class BrillenrechnerScreen(private val a: MainActivity) {
             return
         }
 
-        val titel = a.label("ERGEBNIS · aktualisiert sich bei jeder Eingabe", 11f, a.cPrimaryLight, true)
-        titel.letterSpacing = 0.06f
-        rb.addView(titel, a.lp(mp, wc, 0f, 2, 4, 0, 8))
+        titelZeile(rb, "ERGEBNIS · aktualisiert sich bei jeder Eingabe")
 
         val keinWert = res.rechts?.rx == null && res.links?.rx == null
         if (keinWert) {
@@ -415,13 +458,21 @@ class BrillenrechnerScreen(private val a: MainActivity) {
             rb.addView(card, a.lp(mp, wc, 0f, 0, 0, 0, 10))
         }
 
-        val foot = a.label(
+        if (!keinWert) {
+            rb.addView(
+                a.makeButton("Kontaktlinse aus diesen Werten berechnen →", a.kPrimary) {
+                    modus = 1
+                    a.setContentView(build())
+                },
+                a.lp(mp, wc, 0f, 0, 4, 0, 10)
+            )
+        }
+
+        fussZeile(
+            rb,
             "Ärztlicher Rechen- und Entscheidungsvorschlag – ersetzt nicht die klinische Beurteilung. " +
-                "Brillenwerte auf 0,25 dpt gerundet; Vorschlagswerte unter ⚙ einstellbar.",
-            11.5f, a.cTextFaint
+                "Brillenwerte auf 0,25 dpt gerundet; Vorschlagswerte unter ⚙ einstellbar."
         )
-        foot.setLineSpacing(a.dp(2).toFloat(), 1f)
-        rb.addView(foot, a.lp(mp, wc, 0f, 2, 4, 2, 0))
 
         // Kompakte Live-Zeile, bleibt unten sichtbar
         val rr = res.rechts?.rx
@@ -436,6 +487,46 @@ class BrillenrechnerScreen(private val a: MainActivity) {
             res.links?.let { n += it.hinweise.count { h -> h.stufe >= 1 } }
             val unten = if (n > 0) "⚠ $n Hinweis(e) · antippen für Begründung ▾" else "Antippen für Begründung ▾"
             sticky.addView(a.label(unten, 11.5f, a.cTextFaint))
+            sticky.visibility = View.VISIBLE
+        }
+    }
+
+    private fun renderKontaktlinse(rb: LinearLayout, sticky: LinearLayout) {
+        val res: KontaktlinsenErgebnis = try {
+            RxKontaktlinse.berechne(f, cfg, RxBrille.berechne(f, cfg))
+        } catch (e: Exception) {
+            rb.addView(a.messageView("Berechnung nicht möglich: ${e.message}"))
+            sticky.visibility = View.GONE
+            return
+        }
+
+        titelZeile(rb, "KONTAKTLINSEN · aus dem Brillenvorschlag berechnet")
+
+        val keinWert = res.rechts == null && res.links == null
+        if (!keinWert) {
+            linsenCard(rb, "Rechtes Auge", res.rechts)
+            linsenCard(rb, "Linkes Auge", res.links)
+        }
+        if (res.hinweise.isNotEmpty()) {
+            val card = cardBox()
+            card.addView(a.label("Hinweise & Plausibilität", 13f, a.cTextDim, true))
+            for (h in res.hinweise) addHinweis(card, h)
+            rb.addView(card, a.lp(mp, wc, 0f, 0, 0, 0, 10))
+        }
+        fussZeile(
+            rb,
+            "Ärztlicher Rechen- und Entscheidungsvorschlag – ersetzt nicht Anpassung, Probelinse und klinische Beurteilung. " +
+                "Linsenstufen sind herstellerabhängig."
+        )
+
+        val rr = res.rechts
+        val ll = res.links
+        if (rr == null && ll == null) {
+            sticky.visibility = View.GONE
+        } else {
+            sticky.addView(a.label("R  " + (if (rr != null) rr.typ + " · " + RxFmt.rx(rr.rx, false) else "–"), 13.5f, a.cText, true))
+            sticky.addView(a.label("L  " + (if (ll != null) ll.typ + " · " + RxFmt.rx(ll.rx, false) else "–"), 13.5f, a.cText, true))
+            sticky.addView(a.label("Antippen für Begründung ▾", 11.5f, a.cTextFaint))
             sticky.visibility = View.VISIBLE
         }
     }
@@ -486,6 +577,29 @@ class BrillenrechnerScreen(private val a: MainActivity) {
         parent.addView(card, a.lp(mp, wc, 0f, 0, 0, 0, 10))
     }
 
+    private fun linsenCard(parent: LinearLayout, titel: String, e: LinsenErgebnis?) {
+        val card = cardBox()
+        card.addView(a.label(titel, 13f, a.cTextDim, true))
+        if (e == null) {
+            card.addView(a.label("Kein Brillenvorschlag für dieses Auge", 15f, a.cTextFaint), a.lp(mp, wc, 0f, 0, 6, 0, 0))
+            parent.addView(card, a.lp(mp, wc, 0f, 0, 0, 0, 10))
+            return
+        }
+        card.addView(a.label(e.typ, 13f, a.cPrimaryLight, true), a.lp(mp, wc, 0f, 0, 4, 0, 0))
+        card.addView(a.label(RxFmt.rx(e.rx, false), 21f, a.cText, true), a.lp(mp, wc, 0f, 0, 2, 0, 0))
+        val addKat = e.addKategorie
+        if (addKat != null) {
+            card.addView(a.label("Add-Stufe: $addKat", 13f, a.cTextDim), a.lp(mp, wc, 0f, 0, 2, 0, 4))
+        }
+        for (t in e.begruendung) {
+            val tv = a.label("• $t", 13f, a.cTextSoft)
+            tv.setLineSpacing(a.dp(2).toFloat(), 1f)
+            card.addView(tv, a.lp(mp, wc, 0f, 0, 3, 0, 0))
+        }
+        for (h in e.hinweise.sortedByDescending { it.stufe }) addHinweis(card, h)
+        parent.addView(card, a.lp(mp, wc, 0f, 0, 0, 0, 10))
+    }
+
     private fun addHinweis(card: LinearLayout, h: Hinweis) {
         val symbol = when (h.stufe) {
             2 -> "❗ "
@@ -525,13 +639,14 @@ class BrillenrechnerScreen(private val a: MainActivity) {
         col.addView(a.messageView("Diese Werte gelten für jeden neuen Fall und bleiben gespeichert. Im Fall selbst kannst du sie jederzeit überschreiben."))
         val eSkia = feld("Skiaskopie-Arbeitsabstand (m)", cfg.skiaAbstandM, "0,67")
         val eHsa = feld("Standard-HSA der Brille (mm)", cfg.hsaBrilleMm, "12")
-        cap(col, "Zylinder-Schreibweise (für Zylinder ohne Vorzeichen und für die Ausgabe)")
+        col.addView(a.label("Zylinder-Schreibweise (für Zylinder ohne Vorzeichen und für die Ausgabe)", 12f, a.cTextDim, true), a.lp(mp, wc, 0f, 2, 10, 0, 4))
         chipGrid(col, lokal, "zyl", listOf("Minus", "Plus"), 2) { }
         val eTon = feld("Tonusabzug bei Zykloplegie (dpt, auf die Sphäre)", cfg.tonusabzug, "0,75")
         val eAbz = feld("Hyperopie-Teilkorrektur bei Kindern: Abzug (dpt, 0 = aus)", cfg.teilkorrAbzug, "1,00")
         val eSchw = feld("Teilkorrektur ab sphärischem Äquivalent von (dpt)", cfg.teilkorrSchwelle, "2,00")
+        val eTorik = feld("Torische Kontaktlinse ab Zylinder von (dpt)", cfg.zylSchwelleTorisch, "1,00")
         col.addView(
-            a.messageView("Tonusabzug und Teilkorrektur sind Vorschlagswerte und keine Leitlinie – bitte nach eigener Praxis anpassen."),
+            a.messageView("Tonusabzug, Teilkorrektur und Torik-Schwelle sind Vorschlagswerte und keine Leitlinie – bitte nach eigener Praxis anpassen."),
             a.lp(mp, wc, 0f, 0, 12, 0, 0)
         )
 
@@ -546,13 +661,16 @@ class BrillenrechnerScreen(private val a: MainActivity) {
                 ?: run { toast("Teilkorrektur-Abzug bitte zwischen 0 und 3 dpt"); return@showDialog false }
             val v5 = RxMath.zahl(eSchw.text.toString())?.takeIf { it >= 0.0 && it <= 10.0 }
                 ?: run { toast("Schwelle bitte zwischen 0 und 10 dpt"); return@showDialog false }
+            val v6 = RxMath.zahl(eTorik.text.toString())?.takeIf { it >= 0.5 && it <= 2.0 }
+                ?: run { toast("Torik-Schwelle bitte zwischen 0,50 und 2,00 dpt"); return@showDialog false }
             cfg = RechnerKonfig(
                 skiaAbstandM = v1,
                 hsaBrilleMm = v2,
                 pluszylinder = lokal["zyl"] == "Plus",
                 tonusabzug = v3,
                 teilkorrAbzug = v4,
-                teilkorrSchwelle = v5
+                teilkorrSchwelle = v5,
+                zylSchwelleTorisch = v6
             )
             saveCfg()
             a.setContentView(build())
