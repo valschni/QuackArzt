@@ -44,6 +44,8 @@ class WissenScreen(private val a: MainActivity) {
     private val auswahl = mutableSetOf<String>()
     private var listeBox: LinearLayout? = null
     private var leiste: LinearLayout? = null
+    // Ansicht 3 = Bereich "Behandlung" (eigene Klasse BehandlungScreen)
+    private val behandlung by lazy { BehandlungScreen(a) { zurUebersicht() } }
 
     init {
         laden()
@@ -147,6 +149,7 @@ class WissenScreen(private val a: MainActivity) {
             if (ansicht == 2) ansicht = 1
         }
         return when {
+            ansicht == 3 -> behandlung.build()
             ansicht == 1 && k != null -> bauKategorie(k)
             ansicht == 2 && k != null && e != null -> bauEintrag(k, e)
             else -> {
@@ -172,6 +175,13 @@ class WissenScreen(private val a: MainActivity) {
 
     // Gibt true zurück, wenn der Zurück-Knopf hier schon behandelt wurde
     fun onBack(): Boolean {
+        if (ansicht == 3) {
+            if (!behandlung.onBack()) {
+                ansicht = 0
+                zeige()
+            }
+            return true
+        }
         if (ansicht == 2) {
             aktEintrag = null
             ansicht = 1
@@ -345,6 +355,14 @@ class WissenScreen(private val a: MainActivity) {
         val gesamt = kats.sumOf { it.eintraege.size }
         root.addView(a.label("Wissen", 24f, a.cText, true), a.lp(mp, wc, 0f, 0, 12, 0, 2))
         root.addView(a.label("$gesamt Einträge in ${kats.size} Kategorien", 13f, a.cTextDim), a.lp(mp, wc, 0f, 0, 0, 0, 12))
+
+        root.addView(
+            a.makeButton("Behandlung  ›", a.kPrimary) {
+                ansicht = 3
+                zeige()
+            },
+            a.lp(mp, wc, 0f, 0, 0, 0, 12)
+        )
 
         val sf = a.styledEdit("Suchen in allen Einträgen …", suche, false)
         sf.inputType = InputType.TYPE_CLASS_TEXT
