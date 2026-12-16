@@ -487,7 +487,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         kopf.orientation = LinearLayout.HORIZONTAL
         kopf.gravity = Gravity.CENTER_VERTICAL
         kopf.addView(a.makeButton("‹ Zurück", a.kGhost, true) { onBack() })
-        kopf.addView(View(a), LinearLayout.LayoutParams(0, wc, 1f))
+        kopf.addView(View(a), LinearLayout.LayoutParams(0, a.dp(1), 1f))
         kopf.addView(a.makeButton("Menü", a.kGhost, true) {
             baum = null
             pfad.clear()
@@ -828,7 +828,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         kopf.orientation = LinearLayout.HORIZONTAL
         kopf.gravity = Gravity.CENTER_VERTICAL
         kopf.addView(a.makeButton(if (tabVonErgebnis) "‹ Empfehlung" else "‹ Behandlung", a.kGhost, true) { onBack() })
-        kopf.addView(View(a), LinearLayout.LayoutParams(0, wc, 1f))
+        kopf.addView(View(a), LinearLayout.LayoutParams(0, a.dp(1), 1f))
         kopf.addView(a.makeButton("Neu", a.kSecondary, true) {
             val keep = tab.name
             tabNeu()
