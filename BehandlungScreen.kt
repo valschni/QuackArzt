@@ -1027,7 +1027,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         }
         if (r == null || r <= 0.0 || tg == null || tg < 1.0) return out
         val tage = Math.round(tg).toInt()
-        var d = s
+        var d: Double = s
         var n = 0
         while (d > 0.0001 && d >= ziel - 1e-9 && n < 200) {
             out.add(TablettenRechner.Schritt(d, tage))
