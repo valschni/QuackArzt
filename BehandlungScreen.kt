@@ -1,5 +1,8 @@
 package com.example.augenkarten
 
+import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -23,13 +26,16 @@ import org.json.JSONObject
 // Bereich "Behandlung" (Wissen → Behandlung): Entscheidungsbäume mit Therapieempfehlung,
 // Anpassungen (Gewicht, Schwangerschaft, Allergien ...) und Tablettenrechner.
 // Beide haben ein Gedächtnis der letzten 6 Fälle (Dropdown "Letzte Fälle").
-class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Unit) {
+class BehandlungScreen(private val a: MainActivity) {
 
     private val mp = ViewGroup.LayoutParams.MATCH_PARENT
     private val wc = ViewGroup.LayoutParams.WRAP_CONTENT
     private val prefs = a.getSharedPreferences("quackmed_behandlung", Context.MODE_PRIVATE)
     private val gruen = Color.parseColor("#2FA36B")
     private val handler = Handler(Looper.getMainLooper())
+    private val pflege = BehandlungPflege(prefs)
+    private val violett = Color.parseColor("#B28DFF")   // eigene Ergänzungen
+    private val tuerkis = Color.parseColor("#2EC4B6")   // nach Aktualitätsprüfung geändert
 
     private val presets = mapOf(
         "Prednisolon" to listOf(1.0, 5.0, 10.0, 20.0, 50.0),
@@ -79,7 +85,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
 
     private class Zeile(val stufe: Int, val text: String)
 
-    private var ansicht = 0 // 0 = Menü, 1 = Baum, 2 = Ergebnis, 3 = Tablettenrechner
+    private var ansicht = 0 // 0 = Menü, 1 = Baum, 2 = Ergebnis, 3 = Tablettenrechner, 4 = Aktualitätsprüfung, 5 = Änderungen durchsehen
     private var baum: Baum? = null
     private val pfad = mutableListOf<Int>()
     private val anp = Anp()
@@ -88,6 +94,10 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
     private var tabSid = System.currentTimeMillis().toString()
     private var tabBox: LinearLayout? = null
     private var speicherJob: Runnable? = null
+    private var aenderungen = mutableListOf<Aenderung>()
+    private var aenderIdx = 0
+    private var aenderAngenommen = 0
+    private var aenderAbgelehnt = 0
 
     init {
         tab.staerken.addAll(presets["Prednisolon"] ?: emptyList())
@@ -101,6 +111,8 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         1 -> bauBaum()
         2 -> bauErgebnis()
         3 -> bauTabletten()
+        4 -> bauPruefung()
+        5 -> bauPatch()
         else -> bauMenue()
     }
 
@@ -115,6 +127,16 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
     // true = Zurück wurde hier behandelt; false = wir sind im Menü, der Aufrufer geht weiter zurück
     fun onBack(): Boolean {
         when (ansicht) {
+            5 -> {
+                ansicht = 4
+                zeige()
+                return true
+            }
+            4 -> {
+                ansicht = 0
+                zeige()
+                return true
+            }
             3 -> {
                 ansicht = if (tabVonErgebnis && baum != null) 2 else 0
                 tabVonErgebnis = false
@@ -134,6 +156,11 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
             }
         }
         return false
+    }
+
+    // Nach Wiederherstellung eines Backups: alles auf Anfang
+    fun alleZuruecksetzen() {
+        zuruecksetzen()
     }
 
     private fun zuruecksetzen() {
@@ -342,15 +369,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         val root = a.newRoot()
         a.addTopNav(root)
 
-        val kopf = LinearLayout(a)
-        kopf.orientation = LinearLayout.HORIZONTAL
-        kopf.addView(a.makeButton("‹ Wissen", a.kGhost, true) {
-            zuruecksetzen()
-            onExit()
-        })
-        root.addView(kopf, a.lp(mp, wc, 0f, 0, 10, 0, 4))
-
-        root.addView(a.label("Behandlung", 22f, a.cText, true), a.lp(mp, wc, 0f, 2, 0, 0, 2))
+        root.addView(a.label("Behandlung", 22f, a.cText, true), a.lp(mp, wc, 0f, 2, 12, 0, 2))
         root.addView(
             a.label("Entscheidungsbäume mit Therapieempfehlung und Tablettenrechner", 13f, a.cTextDim),
             a.lp(mp, wc, 0f, 2, 0, 0, 10)
@@ -363,7 +382,8 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
             anker?.let { v -> verlaufMenue(v, "baum") { o -> ladeBaumEintrag(o) } }
         }
         anker = verlaufBtn
-        btns.addView(verlaufBtn, a.lp(mp, wc, 1f))
+        btns.addView(verlaufBtn, a.lp(0, wc, 1f, 0, 0, 6, 0))
+        btns.addView(a.makeButton("Backup", a.kSecondary) { a.showBackupMenu() }, a.lp(0, wc, 1f, 6, 0, 0, 0))
         root.addView(btns, a.lp(mp, wc, 0f, 0, 0, 0, 10))
 
         val scroll = ScrollView(a)
@@ -382,6 +402,13 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
                 tabVonErgebnis = false
                 tabSid = System.currentTimeMillis().toString()
                 ansicht = 3
+                zeige()
+            },
+            a.lp(mp, wc, 0f, 0, 0, 0, 10)
+        )
+        liste.addView(
+            zeilenRow("Aktualitätsprüfung", pflege.pruefStatus()) {
+                ansicht = 4
                 zeige()
             },
             a.lp(mp, wc, 0f, 0, 0, 0, 10)
@@ -473,12 +500,16 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
     private fun bauErgebnis(): View {
         val b = baum
         val k = if (b != null) knotenFuer(b, pfad) else null
-        val erg = k?.ergebnis
-        if (b == null || erg == null) {
+        val erg0 = k?.ergebnis
+        if (b == null || erg0 == null) {
             ansicht = 0
             return bauMenue()
         }
         baumSpeichern()
+        val ang = pflege.anwenden(erg0)
+        val erg = ang.erg
+        val diag = erg0.diagnose
+        val ergs = pflege.ergaenzungen(diag)
 
         val root = a.newRoot()
         a.addTopNav(root)
@@ -511,43 +542,78 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
             inhalt.addView(s, a.lp(mp, wc, 0f, 2, 0, 0, 8))
         }
 
-        if (erg.warnung != null) {
+        val ergWarn = ergs.filter { it.typ == "Warnung" }
+        if (erg.warnung != null || ergWarn.isNotEmpty()) {
             val w = kartenBox(a.cRed)
-            w.addView(hinweisLabel(2, erg.warnung))
+            if (erg.warnung != null) w.addView(hinweisLabel(2, erg.warnung))
+            for (e in ergWarn) {
+                w.addView(ergZeile(diag, e), a.lp(mp, wc, 0f, 0, if (w.childCount == 0) 0 else 6, 0, 0))
+            }
             inhalt.addView(w, a.lp(mp, wc, 0f, 0, 4, 0, 10))
         }
 
+        val ergMeds = ergs.filter { it.typ == "Medikament" }
         inhalt.addView(kleinTitel("THERAPIEEMPFEHLUNG"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
-        if (erg.meds.isEmpty()) {
+        if (erg.meds.isEmpty() && ergMeds.isEmpty()) {
             inhalt.addView(a.messageView("Keine Medikamentengabe vorgesehen – siehe Maßnahmen."), a.lp(mp, wc, 0f, 0, 0, 0, 8))
         }
-        for (m in erg.meds) inhalt.addView(medKarte(m), a.lp(mp, wc, 0f, 0, 0, 0, 10))
+        for (m in erg.meds) inhalt.addView(medKarte(m, ang.neuTexte.contains("med:" + m.name)), a.lp(mp, wc, 0f, 0, 0, 0, 10))
+        for (e in ergMeds) inhalt.addView(ergMedKarte(diag, e), a.lp(mp, wc, 0f, 0, 0, 0, 10))
 
-        if (erg.massnahmen.isNotEmpty()) {
+        val ergMass = ergs.filter { it.typ == "Maßnahme" || it.typ == "Notiz" }
+        if (erg.massnahmen.isNotEmpty() || ergMass.isNotEmpty()) {
             inhalt.addView(kleinTitel("MASSNAHMEN & HINTERGRUND"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
             val box = kartenBox()
-            for ((i, t) in erg.massnahmen.withIndex()) {
-                val tv = a.label("• $t", 13.5f, a.cTextSoft)
+            var n = 0
+            for (t in erg.massnahmen) {
+                val neu = ang.neuTexte.contains(t)
+                val tv = a.label((if (neu) "↻ " else "• ") + t, 13.5f, if (neu) tuerkis else a.cTextSoft)
                 tv.setLineSpacing(a.dp(2).toFloat(), 1f)
-                box.addView(tv, a.lp(mp, wc, 0f, 0, if (i == 0) 0 else 6, 0, 0))
+                box.addView(tv, a.lp(mp, wc, 0f, 0, if (n == 0) 0 else 6, 0, 0))
+                n++
+            }
+            for (e in ergMass) {
+                box.addView(ergZeile(diag, e), a.lp(mp, wc, 0f, 0, if (n == 0) 0 else 6, 0, 0))
+                n++
             }
             inhalt.addView(box, a.lp(mp, wc, 0f, 0, 0, 0, 10))
         }
-        if (erg.kontrolle.isNotBlank()) {
+
+        val ergKon = ergs.filter { it.typ == "Kontrolle" }
+        if (erg.kontrolle.isNotBlank() || ergKon.isNotEmpty()) {
             inhalt.addView(kleinTitel("KONTROLLE"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
             val box = kartenBox()
-            val tv = a.label(erg.kontrolle, 13.5f, a.cTextSoft)
-            tv.setLineSpacing(a.dp(2).toFloat(), 1f)
-            box.addView(tv)
+            if (erg.kontrolle.isNotBlank()) {
+                val neu = ang.neuTexte.contains("kontrolle")
+                val tv = a.label((if (neu) "↻ " else "") + erg.kontrolle, 13.5f, if (neu) tuerkis else a.cTextSoft)
+                tv.setLineSpacing(a.dp(2).toFloat(), 1f)
+                box.addView(tv)
+            }
+            for (e in ergKon) {
+                box.addView(ergZeile(diag, e), a.lp(mp, wc, 0f, 0, if (box.childCount == 0) 0 else 6, 0, 0))
+            }
             inhalt.addView(box, a.lp(mp, wc, 0f, 0, 0, 0, 10))
         }
 
-        if (erg.quelle.isNotBlank()) {
+        val ergQuellen = ergs.map { it.quelle.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (erg.quelle.isNotBlank() || ergQuellen.isNotEmpty() || ang.quellen.isNotEmpty()) {
             inhalt.addView(kleinTitel("QUELLE"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
             val qBox = kartenBox()
-            val qv = a.label(erg.quelle, 12.5f, a.cTextDim)
-            qv.setLineSpacing(a.dp(2).toFloat(), 1f)
-            qBox.addView(qv)
+            if (erg.quelle.isNotBlank()) {
+                val qv = a.label(erg.quelle, 12.5f, a.cTextDim)
+                qv.setLineSpacing(a.dp(2).toFloat(), 1f)
+                qBox.addView(qv)
+            }
+            if (ergQuellen.isNotEmpty()) {
+                val qv = a.label("✎ Ergänzt aus: " + ergQuellen.joinToString("; "), 12.5f, violett)
+                qv.setLineSpacing(a.dp(2).toFloat(), 1f)
+                qBox.addView(qv, a.lp(mp, wc, 0f, 0, if (qBox.childCount == 0) 0 else 6, 0, 0))
+            }
+            if (ang.quellen.isNotEmpty()) {
+                val qv = a.label("↻ Aktualisiert nach: " + ang.quellen.joinToString("; "), 12.5f, tuerkis)
+                qv.setLineSpacing(a.dp(2).toFloat(), 1f)
+                qBox.addView(qv, a.lp(mp, wc, 0f, 0, if (qBox.childCount == 0) 0 else 6, 0, 0))
+            }
             inhalt.addView(qBox, a.lp(mp, wc, 0f, 0, 0, 0, 10))
         }
 
@@ -555,6 +621,11 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
             a.makeButton("Anpassungen (Gewicht, Allergien …)", a.kPrimary) { anpDialog(erg) },
             a.lp(mp, wc, 0f, 0, 6, 0, 10)
         )
+        val zeileErg = LinearLayout(a)
+        zeileErg.orientation = LinearLayout.HORIZONTAL
+        zeileErg.addView(a.makeButton("+ Ergänzung", a.kSecondary) { ergDialog(diag, null) }, a.lp(0, wc, 1f, 0, 0, 6, 0))
+        zeileErg.addView(a.makeButton("+ Quelle (KI)", a.kSecondary) { quellenDialog(erg) }, a.lp(0, wc, 1f, 6, 0, 0, 0))
+        inhalt.addView(zeileErg, a.lp(mp, wc, 0f, 0, 0, 0, 10))
         if (erg.kortison) {
             inhalt.addView(
                 a.makeButton("Ausschleichen / Tabletten berechnen →", a.kSecondary) {
@@ -567,8 +638,16 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
                 a.lp(mp, wc, 0f, 0, 0, 0, 10)
             )
         }
+        if (ergs.isNotEmpty() || ang.neuTexte.isNotEmpty()) {
+            val leg = a.label(
+                "✎ violett = eigene Ergänzung (antippen zum Bearbeiten)  ·  ↻ türkis = nach Aktualitätsprüfung geändert",
+                11.5f, a.cTextDim
+            )
+            leg.setLineSpacing(a.dp(2).toFloat(), 1f)
+            inhalt.addView(leg, a.lp(mp, wc, 0f, 2, 0, 2, 8))
+        }
         val fuss = a.label(
-            "Ärztlicher Entscheidungsvorschlag – ersetzt nicht die klinische Beurteilung. Dosen vor Anwendung prüfen (Fachinformation, aktuelle Leitlinie).",
+            "Ärztlicher Entscheidungsvorschlag – ersetzt nicht die klinische Beurteilung. Dosen vor Anwendung prüfen (Fachinformation, aktuelle Leitlinie). Eigene Ergänzungen werden von den Anpassungen nicht umgerechnet.",
             11.5f, a.cTextFaint
         )
         fuss.setLineSpacing(a.dp(2).toFloat(), 1f)
@@ -576,6 +655,131 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
 
         root.addView(scroll, a.lp(mp, 0, 1f))
         return root
+    }
+
+    // ---------------------------------------------------------------
+    // Eigene Ergänzungen und Quellen
+    // ---------------------------------------------------------------
+
+    private fun ergZeile(diag: String, e: Ergaenzung): TextView {
+        val zusatz = if (e.quelle.isNotBlank()) "  (" + e.quelle + ")" else ""
+        val tv = a.label("✎ " + e.text + zusatz, 13.5f, violett)
+        tv.setLineSpacing(a.dp(2).toFloat(), 1f)
+        tv.isClickable = true
+        tv.setOnClickListener { ergDialog(diag, e) }
+        return tv
+    }
+
+    private fun ergMedKarte(diag: String, e: Ergaenzung): LinearLayout {
+        val card = kartenBox(violett)
+        val t = a.label("✎ EIGENE ERGÄNZUNG · MEDIKAMENT", 10.5f, violett, true)
+        t.letterSpacing = 0.05f
+        card.addView(t)
+        val tv = a.label(e.text, 14f, a.cTextSoft)
+        tv.setLineSpacing(a.dp(2).toFloat(), 1f)
+        card.addView(tv, a.lp(mp, wc, 0f, 0, 4, 0, 0))
+        if (e.quelle.isNotBlank()) {
+            card.addView(a.label("Quelle: " + e.quelle, 12f, a.cTextDim), a.lp(mp, wc, 0f, 0, 4, 0, 0))
+        }
+        card.isClickable = true
+        card.setOnClickListener { ergDialog(diag, e) }
+        return card
+    }
+
+    private fun ergDialog(diag: String, vorhanden: Ergaenzung?) {
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+
+        var typ = vorhanden?.typ ?: "Maßnahme"
+        var text = vorhanden?.text ?: ""
+        var quelle = vorhanden?.quelle ?: ""
+        col.addView(a.label("Art", 12f, a.cTextDim, true), a.lp(mp, wc, 0f, 2, 0, 0, 4))
+        chips(col, BehandlungPflege.TYPEN, 3, { o -> typ == o }, { o -> typ = o })
+        feld(col, "Text", "z. B. Methotrexat 15 mg/Woche + Folsäure", text, 2) { text = it }
+        feld(col, "Quelle (optional)", "z. B. Kanski, 9. Aufl., S. 412", quelle, 0) { quelle = it }
+
+        a.showDialog(
+            if (vorhanden == null) "Neue Ergänzung" else "Ergänzung bearbeiten", sv,
+            positive = "Speichern",
+            negative = if (vorhanden == null) "Abbrechen" else "Löschen",
+            onNegative = {
+                if (vorhanden != null) {
+                    a.showDialog(
+                        "Ergänzung löschen",
+                        a.messageView("Diese Ergänzung wird endgültig gelöscht."),
+                        positive = "Löschen",
+                        positiveDanger = true
+                    ) {
+                        pflege.ergLoeschen(diag, vorhanden.id)
+                        zeige()
+                        true
+                    }
+                }
+            },
+            tall = true
+        ) {
+            val t = text.trim()
+            if (t.isEmpty()) {
+                toast("Bitte einen Text eingeben")
+                return@showDialog false
+            }
+            pflege.ergSpeichern(diag, vorhanden?.id, typ, t, quelle.trim())
+            zeige()
+            true
+        }
+    }
+
+    private fun kopiere(titel: String, text: String, hinweis: String) {
+        val cm = a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(titel, text))
+        Toast.makeText(a, hinweis, Toast.LENGTH_LONG).show()
+    }
+
+    private fun quellenDialog(erg: Ergebnis) {
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        var quelle = ""
+        col.addView(
+            a.messageView(
+                "1. „Prompt kopieren“ und im KI-Chat einfügen.\n" +
+                    "2. Dort Foto, Screenshot oder kopierten Text aus der Quelle (z. B. Kanski) anhängen.\n" +
+                    "3. Antwort der KI kopieren, hier „Antwort einfügen“ wählen – sie erscheint als Ergänzung mit Quelle."
+            )
+        )
+        feld(col, "Quelle (optional, erscheint unten im Ergebnis)", "z. B. Kanski, 9. Aufl., S. 412", quelle, 0) { quelle = it }
+        a.showDialog(
+            "Quelle hinzufügen", sv,
+            positive = "Prompt kopieren",
+            negative = "Antwort einfügen",
+            onNegative = { antwortDialog(erg.diagnose, quelle) }
+        ) {
+            kopiere("Quellen-Prompt", pflege.quellenPrompt(erg, quelle.trim()), "Prompt kopiert!\nFüge ihn im KI-Chat ein und hänge die Quelle an.")
+            true
+        }
+    }
+
+    private fun antwortDialog(diag: String, quelle: String) {
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        var txt = ""
+        col.addView(a.messageView("Füge hier die Antwort der KI ein (Blöcke mit TYP / TEXT / QUELLE, getrennt durch ---)."))
+        feld(col, "Antwort", "TYP: MEDIKAMENT\nTEXT: ...\nQUELLE: ...\n---", "", 2) { txt = it }
+        a.showDialog("Antwort einfügen", sv, positive = "Übernehmen", tall = true) {
+            val n = pflege.ergImport(diag, txt, quelle.trim())
+            if (n == 0) {
+                toast("Nichts erkannt – Format prüfen (TYP / TEXT / QUELLE, getrennt durch ---)")
+                return@showDialog false
+            }
+            toast("$n Ergänzung(en) übernommen")
+            zeige()
+            true
+        }
     }
 
     private fun anpText(): String {
@@ -612,13 +816,13 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         return z
     }
 
-    private fun medKarte(m: Med): LinearLayout {
+    private fun medKarte(m: Med, neu: Boolean = false): LinearLayout {
         val regeln = bewerte(m)
         val ungeeignet = regeln.any { it.stufe == 2 }
-        val card = kartenBox(if (ungeeignet) a.cRed else a.cStroke)
+        val card = kartenBox(if (ungeeignet) a.cRed else if (neu) tuerkis else a.cStroke)
 
-        val nameText = if (ungeeignet) "❗ " + m.name else m.name
-        card.addView(a.label(nameText, 15f, if (ungeeignet) a.cRed else a.cText, true))
+        val nameText = if (ungeeignet) "❗ " + m.name else if (neu) "↻ " + m.name else m.name
+        card.addView(a.label(nameText, 15f, if (ungeeignet) a.cRed else if (neu) tuerkis else a.cText, true))
 
         val kg = RxMath.zahl(anp.gewicht)
         val kgMg = m.kgMg
@@ -814,6 +1018,240 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         }
         ansicht = 2
         zeige()
+    }
+
+    // ---------------------------------------------------------------
+    // Aktualitätsprüfung
+    // ---------------------------------------------------------------
+
+    private fun bauPruefung(): View {
+        val root = a.newRoot()
+        a.addTopNav(root)
+
+        val kopf = LinearLayout(a)
+        kopf.orientation = LinearLayout.HORIZONTAL
+        kopf.addView(a.makeButton("‹ Behandlung", a.kGhost, true) { onBack() })
+        root.addView(kopf, a.lp(mp, wc, 0f, 0, 10, 0, 4))
+        root.addView(a.label("Aktualitätsprüfung", 22f, a.cText, true), a.lp(mp, wc, 0f, 2, 0, 0, 2))
+        root.addView(a.label(pflege.pruefStatus(), 13f, a.cTextDim), a.lp(mp, wc, 0f, 2, 0, 0, 10))
+
+        val scroll = ScrollView(a)
+        scroll.isVerticalScrollBarEnabled = false
+        val inhalt = LinearLayout(a)
+        inhalt.orientation = LinearLayout.VERTICAL
+        scroll.addView(inhalt)
+
+        inhalt.addView(
+            a.messageView("Die KI prüft die Einträge mit Websuche gegen den aktuellen Stand und schlägt Änderungen mit Quelle vor. Du siehst jede Änderung einzeln (alt / neu / Quelle) und nimmst sie an oder lehnst sie ab. Die eingebauten Daten bleiben unverändert; angenommene Änderungen lassen sich rückgängig machen."),
+            a.lp(mp, wc, 0f, 0, 0, 0, 12)
+        )
+
+        inhalt.addView(kleinTitel("① PROMPT KOPIEREN (PRO BEREICH)"), a.lp(mp, wc, 0f, 2, 2, 0, 8))
+        for (b in BehandlungDaten.baeume) {
+            inhalt.addView(
+                zeilenRow(b.titel, "Prompt für alle Einträge dieses Bereichs kopieren") {
+                    kopiere("Prüf-Prompt", pflege.pruefPrompt(b), "Prompt für „${b.titel}“ kopiert.\nFüge ihn im KI-Chat ein (Websuche aktivieren).")
+                },
+                a.lp(mp, wc, 0f, 0, 0, 0, 10)
+            )
+        }
+
+        inhalt.addView(kleinTitel("② ANTWORT EINFÜGEN"), a.lp(mp, wc, 0f, 2, 6, 0, 8))
+        inhalt.addView(
+            a.makeButton("Änderungsvorschläge einfügen", a.kPrimary) { aenderungenEinfuegen() },
+            a.lp(mp, wc, 0f, 0, 0, 0, 10)
+        )
+        val nAng = pflege.angenommene().size
+        inhalt.addView(
+            a.makeButton("Angenommene Änderungen ($nAng)", a.kSecondary) { angenommeneDialog() },
+            a.lp(mp, wc, 0f, 0, 0, 0, 10)
+        )
+
+        inhalt.addView(kleinTitel("③ ABSCHLUSS"), a.lp(mp, wc, 0f, 2, 6, 0, 8))
+        inhalt.addView(
+            a.makeButton("Prüfung heute als erledigt markieren", a.kSecondary) {
+                pflege.pruefungErledigt()
+                toast("Eingetragen")
+                zeige()
+            },
+            a.lp(mp, wc, 0f, 0, 0, 0, 24)
+        )
+        root.addView(scroll, a.lp(mp, 0, 1f))
+        return root
+    }
+
+    private fun aenderungenEinfuegen() {
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        var txt = ""
+        col.addView(a.messageView("Füge hier die komplette Antwort der KI ein (Blöcke mit DIAGNOSE / FELD / NEU / QUELLE, getrennt durch ---)."))
+        feld(col, "Antwort", "DIAGNOSE: ...\nFELD: DOSIS\nMED: ...\nNEU: ...\nQUELLE: ...\n---", "", 2) { txt = it }
+        a.showDialog("Änderungsvorschläge einfügen", sv, positive = "Prüfen", tall = true) {
+            val alle = pflege.parseAenderungen(txt)
+            if (alle.isEmpty()) {
+                val u = txt.uppercase()
+                if (u.contains("KEINE ÄNDERUNG") || u.contains("KEINE AENDERUNG")) {
+                    toast("Keine Änderungen vorgeschlagen.")
+                    return@showDialog true
+                }
+                toast("Nichts erkannt – Format prüfen.")
+                return@showDialog false
+            }
+            val neue = alle.filter { pflege.entschieden(it) == null }
+            if (neue.isEmpty()) {
+                toast("Alle ${alle.size} Vorschläge wurden schon entschieden.")
+                return@showDialog true
+            }
+            aenderungen = neue.toMutableList()
+            aenderIdx = 0
+            aenderAngenommen = 0
+            aenderAbgelehnt = 0
+            ansicht = 5
+            zeige()
+            true
+        }
+    }
+
+    private fun angenommeneDialog() {
+        val liste = pflege.angenommene()
+        if (liste.isEmpty()) {
+            toast("Noch keine Änderungen angenommen")
+            return
+        }
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        var dlg: Dialog? = null
+        for (c in liste) {
+            col.addView(
+                zeilenRow(c.diagnose, pflege.feldName(c) + ": " + c.neu.take(80)) {
+                    dlg?.dismiss()
+                    a.showDialog(
+                        "Änderung rückgängig machen?",
+                        a.messageView("„${c.diagnose}“ – ${pflege.feldName(c)} wird auf den ursprünglichen Inhalt zurückgesetzt."),
+                        positive = "Rückgängig",
+                        positiveDanger = true
+                    ) {
+                        pflege.zurueck(c)
+                        zeige()
+                        true
+                    }
+                },
+                a.lp(mp, wc, 0f, 0, 0, 0, 8)
+            )
+        }
+        dlg = a.showDialog("Angenommene Änderungen", sv, negative = "Schließen", tall = true)
+    }
+
+    // Änderungen nacheinander durchsehen (wie Patchnotes)
+    private fun bauPatch(): View {
+        val root = a.newRoot()
+        a.addTopNav(root)
+
+        val kopf = LinearLayout(a)
+        kopf.orientation = LinearLayout.HORIZONTAL
+        kopf.gravity = Gravity.CENTER_VERTICAL
+        kopf.addView(a.makeButton("‹ Übersicht", a.kGhost, true) {
+            ansicht = 4
+            zeige()
+        })
+        kopf.addView(View(a), LinearLayout.LayoutParams(0, a.dp(1), 1f))
+        if (aenderIdx > 0 && aenderIdx < aenderungen.size) {
+            kopf.addView(a.makeButton("‹ Vorherige", a.kGhost, true) {
+                aenderIdx--
+                zeige()
+            })
+        }
+        root.addView(kopf, a.lp(mp, wc, 0f, 0, 10, 0, 4))
+
+        if (aenderIdx >= aenderungen.size) {
+            val offen = aenderungen.size - aenderAngenommen - aenderAbgelehnt
+            root.addView(a.label("Durchgesehen", 22f, a.cText, true), a.lp(mp, wc, 0f, 2, 8, 0, 8))
+            root.addView(
+                a.messageView("$aenderAngenommen angenommen · $aenderAbgelehnt abgelehnt · $offen zurückgestellt (erscheinen beim erneuten Einfügen wieder)."),
+                a.lp(mp, wc, 0f, 0, 0, 0, 14)
+            )
+            root.addView(a.makeButton("Fertig", a.kPrimary) {
+                ansicht = 4
+                zeige()
+            }, a.lp(mp, wc))
+            return root
+        }
+
+        val c = aenderungen[aenderIdx]
+        val e = pflege.findeErgebnis(c.diagnose)
+        val v = if (e != null) pflege.vorher(pflege.anwenden(e).erg, c) else Pair("", false)
+
+        root.addView(
+            a.label("Änderung ${aenderIdx + 1} von ${aenderungen.size}", 12.5f, a.cTextDim, true),
+            a.lp(mp, wc, 0f, 2, 0, 0, 6)
+        )
+
+        val scroll = ScrollView(a)
+        scroll.isVerticalScrollBarEnabled = false
+        val inhalt = LinearLayout(a)
+        inhalt.orientation = LinearLayout.VERTICAL
+        scroll.addView(inhalt)
+
+        inhalt.addView(a.label(c.diagnose, 18f, a.cText, true), a.lp(mp, wc, 0f, 2, 0, 0, 2))
+        inhalt.addView(kleinTitel(pflege.feldName(c).uppercase()), a.lp(mp, wc, 0f, 2, 0, 0, 8))
+        if (e == null) {
+            inhalt.addView(hinweisLabel(2, "Diagnose im Baum nicht gefunden – Änderung kann nicht übernommen werden."), a.lp(mp, wc, 0f, 2, 0, 0, 8))
+        } else if (!v.second) {
+            inhalt.addView(hinweisLabel(1, "Alte Stelle nicht gefunden – bei „Annehmen“ wird der neue Text als neuer Eintrag angefügt."), a.lp(mp, wc, 0f, 2, 0, 0, 8))
+        }
+
+        val alt = kartenBox(a.cRed)
+        alt.addView(a.label("AKTUELL", 10.5f, a.cRed, true))
+        val altTv = a.label(if (v.first.isBlank()) "—" else v.first, 14f, a.cTextSoft)
+        altTv.setLineSpacing(a.dp(2).toFloat(), 1f)
+        alt.addView(altTv, a.lp(mp, wc, 0f, 0, 4, 0, 0))
+        inhalt.addView(alt, a.lp(mp, wc, 0f, 0, 0, 0, 8))
+
+        val neuBox = kartenBox(gruen)
+        neuBox.addView(a.label("NEU", 10.5f, gruen, true))
+        val neuTv = a.label(c.neu, 14f, a.cText, true)
+        neuTv.setLineSpacing(a.dp(2).toFloat(), 1f)
+        neuBox.addView(neuTv, a.lp(mp, wc, 0f, 0, 4, 0, 0))
+        inhalt.addView(neuBox, a.lp(mp, wc, 0f, 0, 0, 0, 10))
+
+        if (c.grund.isNotBlank()) {
+            inhalt.addView(kleinTitel("GRUND"), a.lp(mp, wc, 0f, 2, 4, 0, 4))
+            val g = a.label(c.grund, 13.5f, a.cTextSoft)
+            g.setLineSpacing(a.dp(2).toFloat(), 1f)
+            inhalt.addView(g, a.lp(mp, wc, 0f, 2, 0, 0, 8))
+        }
+        inhalt.addView(kleinTitel("QUELLE"), a.lp(mp, wc, 0f, 2, 4, 0, 4))
+        val q = a.label(if (c.quelle.isBlank()) "Keine Quelle genannt – mit Vorsicht behandeln" else c.quelle, 13f, a.cTextDim)
+        q.setLineSpacing(a.dp(2).toFloat(), 1f)
+        inhalt.addView(q, a.lp(mp, wc, 0f, 2, 0, 0, 16))
+        root.addView(scroll, a.lp(mp, 0, 1f))
+
+        val knoepfe = LinearLayout(a)
+        knoepfe.orientation = LinearLayout.HORIZONTAL
+        knoepfe.addView(a.makeButton("Ablehnen", a.kDangerSoft) {
+            pflege.ablehnen(c)
+            aenderAbgelehnt++
+            aenderIdx++
+            zeige()
+        }, a.lp(0, wc, 1f, 0, 0, 5, 0))
+        knoepfe.addView(a.makeButton("Später", a.kSecondary) {
+            aenderIdx++
+            zeige()
+        }, a.lp(0, wc, 1f, 5, 0, 5, 0))
+        if (e != null) {
+            knoepfe.addView(a.makeButton("Annehmen", a.kPrimary) {
+                pflege.annehmen(c)
+                aenderAngenommen++
+                aenderIdx++
+                zeige()
+            }, a.lp(0, wc, 1.2f, 5, 0, 0, 0))
+        }
+        root.addView(knoepfe, a.lp(mp, wc, 0f, 0, 8, 0, 0))
+        return root
     }
 
     // ---------------------------------------------------------------
