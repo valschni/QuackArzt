@@ -497,6 +497,27 @@ class BehandlungScreen(private val a: MainActivity) {
     // Ergebnis mit Anpassungen
     // ---------------------------------------------------------------
 
+    private fun markerFarbe(m: String): Int = when (m) {
+        "rot" -> a.cRed
+        "gruen" -> gruen
+        else -> a.cPrimary
+    }
+
+    private fun farbKnopf(text: String, farbe: Int, onClick: () -> Unit): TextView {
+        val tv = TextView(a)
+        tv.text = text
+        tv.gravity = Gravity.CENTER
+        tv.isClickable = true
+        tv.isFocusable = true
+        tv.setTypeface(null, Typeface.BOLD)
+        tv.textSize = 15f
+        tv.setTextColor(Color.WHITE)
+        tv.setPadding(a.dp(18), a.dp(14), a.dp(18), a.dp(14))
+        tv.background = a.ripple(a.rounded(farbe, 14), 14)
+        tv.setOnClickListener { onClick() }
+        return tv
+    }
+
     private fun bauErgebnis(): View {
         val b = baum
         val k = if (b != null) knotenFuer(b, pfad) else null
@@ -510,6 +531,20 @@ class BehandlungScreen(private val a: MainActivity) {
         val erg = ang.erg
         val diag = erg0.diagnose
         val ergs = pflege.ergaenzungen(diag)
+        val eig = pflege.eigenMap(diag)
+        val versteckt = mutableListOf<Pair<String, Eigen>>()
+        fun istWeg(key: String): Boolean {
+            val eg = eig[key]
+            if (eg != null && eg.hidden) {
+                versteckt.add(Pair(key, eg))
+                return true
+            }
+            return false
+        }
+        fun text(key: String, orig: String): String {
+            val e = eig[key]?.edit ?: ""
+            return if (e.isNotBlank()) e else orig
+        }
 
         val root = a.newRoot()
         a.addTopNav(root)
@@ -543,9 +578,14 @@ class BehandlungScreen(private val a: MainActivity) {
         }
 
         val ergWarn = ergs.filter { it.typ == "Warnung" }
-        if (erg.warnung != null || ergWarn.isNotEmpty()) {
+        val warnOrig = erg.warnung ?: ""
+        val warnZeigen = erg.warnung != null && !istWeg("warnung")
+        if (warnZeigen || ergWarn.isNotEmpty()) {
             val w = kartenBox(a.cRed)
-            if (erg.warnung != null) w.addView(hinweisLabel(2, erg.warnung))
+            if (warnZeigen) {
+                val wt = text("warnung", warnOrig)
+                w.addView(rahmen(hinweisLabel(2, wt), diag, "warnung", warnOrig, wt, null, null, eig["warnung"]))
+            }
             for (e in ergWarn) {
                 w.addView(ergZeile(diag, e), a.lp(mp, wc, 0f, 0, if (w.childCount == 0) 0 else 6, 0, 0))
             }
@@ -554,22 +594,42 @@ class BehandlungScreen(private val a: MainActivity) {
 
         val ergMeds = ergs.filter { it.typ == "Medikament" }
         inhalt.addView(kleinTitel("THERAPIEEMPFEHLUNG"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
-        if (erg.meds.isEmpty() && ergMeds.isEmpty()) {
-            inhalt.addView(a.messageView("Keine Medikamentengabe vorgesehen – siehe Maßnahmen."), a.lp(mp, wc, 0f, 0, 0, 0, 8))
+        val sichtMeds = mutableListOf<Med>()
+        for (m in erg.meds) {
+            val key = "med:" + m.name
+            if (istWeg(key)) continue
+            val eg = eig[key]
+            val en = eg?.editName ?: ""
+            val ed = eg?.edit ?: ""
+            val m2 = if (en.isNotBlank() || ed.isNotBlank()) m.mitNameDosis(en.ifBlank { m.name }, ed.ifBlank { m.dosis }, ed.isBlank()) else m
+            sichtMeds.add(m2)
+            inhalt.addView(
+                rahmen(medKarte(m2, ang.neuTexte.contains("med:" + m.name)), diag, key, m.dosis, m2.dosis, m.name, m2.name, eg),
+                a.lp(mp, wc, 0f, 0, 0, 0, 10)
+            )
         }
-        for (m in erg.meds) inhalt.addView(medKarte(m, ang.neuTexte.contains("med:" + m.name)), a.lp(mp, wc, 0f, 0, 0, 0, 10))
         for (e in ergMeds) inhalt.addView(ergMedKarte(diag, e), a.lp(mp, wc, 0f, 0, 0, 0, 10))
+        if (sichtMeds.isEmpty() && ergMeds.isEmpty()) {
+            val msg = if (erg.meds.isEmpty()) "Keine Medikamentengabe vorgesehen – siehe Maßnahmen." else "Alle vorgefertigten Medikamente sind gelöscht – unten wiederherstellbar."
+            inhalt.addView(a.messageView(msg), a.lp(mp, wc, 0f, 0, 0, 0, 8))
+        }
 
         val ergMass = ergs.filter { it.typ == "Maßnahme" || it.typ == "Notiz" }
-        if (erg.massnahmen.isNotEmpty() || ergMass.isNotEmpty()) {
+        val sichtMass = mutableListOf<Triple<String, String, String>>()
+        for (t in erg.massnahmen) {
+            val key = "mass:" + t.hashCode()
+            if (istWeg(key)) continue
+            sichtMass.add(Triple(key, t, text(key, t)))
+        }
+        if (sichtMass.isNotEmpty() || ergMass.isNotEmpty()) {
             inhalt.addView(kleinTitel("MASSNAHMEN & HINTERGRUND"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
             val box = kartenBox()
             var n = 0
-            for (t in erg.massnahmen) {
-                val neu = ang.neuTexte.contains(t)
+            for ((key, t0, t) in sichtMass) {
+                val neu = ang.neuTexte.contains(t0)
                 val tv = a.label((if (neu) "↻ " else "• ") + t, 13.5f, if (neu) tuerkis else a.cTextSoft)
                 tv.setLineSpacing(a.dp(2).toFloat(), 1f)
-                box.addView(tv, a.lp(mp, wc, 0f, 0, if (n == 0) 0 else 6, 0, 0))
+                box.addView(rahmen(tv, diag, key, t0, t, null, null, eig[key]), a.lp(mp, wc, 0f, 0, if (n == 0) 0 else 6, 0, 0))
                 n++
             }
             for (e in ergMass) {
@@ -580,14 +640,16 @@ class BehandlungScreen(private val a: MainActivity) {
         }
 
         val ergKon = ergs.filter { it.typ == "Kontrolle" }
-        if (erg.kontrolle.isNotBlank() || ergKon.isNotEmpty()) {
+        val konZeigen = erg.kontrolle.isNotBlank() && !istWeg("kontrolle")
+        if (konZeigen || ergKon.isNotEmpty()) {
             inhalt.addView(kleinTitel("KONTROLLE"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
             val box = kartenBox()
-            if (erg.kontrolle.isNotBlank()) {
+            if (konZeigen) {
                 val neu = ang.neuTexte.contains("kontrolle")
-                val tv = a.label((if (neu) "↻ " else "") + erg.kontrolle, 13.5f, if (neu) tuerkis else a.cTextSoft)
+                val kt = text("kontrolle", erg.kontrolle)
+                val tv = a.label((if (neu) "↻ " else "") + kt, 13.5f, if (neu) tuerkis else a.cTextSoft)
                 tv.setLineSpacing(a.dp(2).toFloat(), 1f)
-                box.addView(tv)
+                box.addView(rahmen(tv, diag, "kontrolle", erg.kontrolle, kt, null, null, eig["kontrolle"]))
             }
             for (e in ergKon) {
                 box.addView(ergZeile(diag, e), a.lp(mp, wc, 0f, 0, if (box.childCount == 0) 0 else 6, 0, 0))
@@ -618,7 +680,7 @@ class BehandlungScreen(private val a: MainActivity) {
         }
 
         inhalt.addView(
-            a.makeButton("Anpassungen (Gewicht, Allergien …)", a.kPrimary) { anpDialog(erg) },
+            a.makeButton("Anpassungen (Gewicht, Allergien …)", a.kPrimary) { anpDialog(erg.mit(meds = sichtMeds)) },
             a.lp(mp, wc, 0f, 0, 6, 0, 10)
         )
         val zeileErg = LinearLayout(a)
@@ -626,6 +688,12 @@ class BehandlungScreen(private val a: MainActivity) {
         zeileErg.addView(a.makeButton("+ Ergänzung", a.kSecondary) { ergDialog(diag, null) }, a.lp(0, wc, 1f, 0, 0, 6, 0))
         zeileErg.addView(a.makeButton("+ Quelle (KI)", a.kSecondary) { quellenDialog(erg) }, a.lp(0, wc, 1f, 6, 0, 0, 0))
         inhalt.addView(zeileErg, a.lp(mp, wc, 0f, 0, 0, 0, 10))
+        if (versteckt.isNotEmpty()) {
+            inhalt.addView(
+                a.makeButton("Gelöschte Empfehlungen (${versteckt.size}) wiederherstellen", a.kSecondary) { wiederherstellenDialog(diag, versteckt) },
+                a.lp(mp, wc, 0f, 0, 0, 0, 10)
+            )
+        }
         if (erg.kortison) {
             inhalt.addView(
                 a.makeButton("Ausschleichen / Tabletten berechnen →", a.kSecondary) {
@@ -638,16 +706,14 @@ class BehandlungScreen(private val a: MainActivity) {
                 a.lp(mp, wc, 0f, 0, 0, 0, 10)
             )
         }
-        if (ergs.isNotEmpty() || ang.neuTexte.isNotEmpty()) {
-            val leg = a.label(
-                "✎ violett = eigene Ergänzung (antippen zum Bearbeiten)  ·  ↻ türkis = nach Aktualitätsprüfung geändert",
-                11.5f, a.cTextDim
-            )
-            leg.setLineSpacing(a.dp(2).toFloat(), 1f)
-            inhalt.addView(leg, a.lp(mp, wc, 0f, 2, 0, 2, 8))
-        }
+        val leg = a.label(
+            "Lange auf eine Empfehlung drücken: roten/grünen/blauen Reiter mit Anmerkung setzen, bearbeiten oder löschen.  ·  ✎ violett = eigene Ergänzung  ·  ↻ türkis = nach Aktualitätsprüfung geändert",
+            11.5f, a.cTextDim
+        )
+        leg.setLineSpacing(a.dp(2).toFloat(), 1f)
+        inhalt.addView(leg, a.lp(mp, wc, 0f, 2, 0, 2, 8))
         val fuss = a.label(
-            "Ärztlicher Entscheidungsvorschlag – ersetzt nicht die klinische Beurteilung. Dosen vor Anwendung prüfen (Fachinformation, aktuelle Leitlinie). Eigene Ergänzungen werden von den Anpassungen nicht umgerechnet.",
+            "Ärztlicher Entscheidungsvorschlag – ersetzt nicht die klinische Beurteilung. Dosen vor Anwendung prüfen (Fachinformation, aktuelle Leitlinie). Eigene Ergänzungen und selbst geänderte Dosierungen werden von den Anpassungen nicht umgerechnet.",
             11.5f, a.cTextFaint
         )
         fuss.setLineSpacing(a.dp(2).toFloat(), 1f)
@@ -655,6 +721,221 @@ class BehandlungScreen(private val a: MainActivity) {
 
         root.addView(scroll, a.lp(mp, 0, 1f))
         return root
+    }
+
+    // ---------------------------------------------------------------
+    // Reiter, Anmerkungen, Bearbeiten und Löschen der vorgefertigten Empfehlungen
+    // ---------------------------------------------------------------
+
+    // Packt eine Empfehlung in einen Rahmen: Reiter links (falls gesetzt), Anmerkung darunter, Langdruck-Menü
+    private fun rahmen(
+        inner: View, diag: String, key: String, orig: String, aktuell: String,
+        name0: String?, nameAkt: String?, eg: Eigen?
+    ): View {
+        val titel = (name0 ?: orig).take(80)
+        val marker = eg?.marker ?: ""
+        val note = eg?.note ?: ""
+        val row = LinearLayout(a)
+        row.orientation = LinearLayout.HORIZONTAL
+        val lang = View.OnLongClickListener {
+            postenMenue(diag, key, orig, aktuell, name0, nameAkt, titel)
+            true
+        }
+        if (marker.isNotEmpty()) {
+            val tab = TextView(a)
+            tab.text = if (note.isNotBlank()) "✎" else "●"
+            tab.setTextColor(Color.WHITE)
+            tab.textSize = 13f
+            tab.gravity = Gravity.CENTER
+            tab.background = a.rounded(markerFarbe(marker), 8)
+            tab.isClickable = true
+            tab.setOnClickListener { notizDialog(diag, key, titel) }
+            tab.setOnLongClickListener(lang)
+            row.addView(tab, a.lp(a.dp(26), mp, 0f, 0, 0, 6, 0))
+        }
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        col.addView(inner)
+        if (marker.isNotEmpty() && note.isNotBlank()) {
+            val nv = a.label("✎ " + note, 12.5f, markerFarbe(marker))
+            nv.setLineSpacing(a.dp(2).toFloat(), 1f)
+            nv.setOnClickListener { notizDialog(diag, key, titel) }
+            nv.setOnLongClickListener(lang)
+            col.addView(nv, a.lp(mp, wc, 0f, 4, 3, 0, 0))
+        }
+        col.setOnLongClickListener(lang)
+        row.addView(col, LinearLayout.LayoutParams(0, wc, 1f))
+        return row
+    }
+
+    private fun postenMenue(
+        diag: String, key: String, orig: String, aktuell: String,
+        name0: String?, nameAkt: String?, titel: String
+    ) {
+        val eg = pflege.eigen(diag, key)
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        var dlg: Dialog? = null
+        fun setze(m: String) {
+            dlg?.dismiss()
+            val n = pflege.eigen(diag, key) ?: Eigen()
+            n.marker = m
+            n.titel = titel
+            pflege.eigenSpeichern(diag, key, n)
+            zeige()
+            notizDialog(diag, key, titel)
+        }
+        col.addView(farbKnopf("Roter Reiter", a.cRed) { setze("rot") }, a.lp(mp, wc, 0f, 0, 0, 0, 8))
+        col.addView(farbKnopf("Grüner Reiter", gruen) { setze("gruen") }, a.lp(mp, wc, 0f, 0, 0, 0, 8))
+        col.addView(farbKnopf("Blauer Reiter", a.cPrimary) { setze("blau") }, a.lp(mp, wc, 0f, 0, 0, 0, 8))
+        if (eg != null && eg.marker.isNotEmpty()) {
+            col.addView(a.makeButton("Anmerkung öffnen", a.kSecondary) {
+                dlg?.dismiss()
+                notizDialog(diag, key, titel)
+            }, a.lp(mp, wc, 0f, 0, 0, 0, 8))
+            col.addView(a.makeButton("Reiter entfernen", a.kSecondary) {
+                dlg?.dismiss()
+                val n = pflege.eigen(diag, key)
+                if (n != null) {
+                    n.marker = ""
+                    n.note = ""
+                    pflege.eigenSpeichern(diag, key, n)
+                }
+                zeige()
+            }, a.lp(mp, wc, 0f, 0, 0, 0, 8))
+        }
+        col.addView(a.makeButton("Text bearbeiten", a.kSecondary) {
+            dlg?.dismiss()
+            bearbeitenDialog(diag, key, orig, aktuell, name0, nameAkt)
+        }, a.lp(mp, wc, 0f, 0, 0, 0, 8))
+        col.addView(a.makeButton("Löschen", a.kDangerSoft) {
+            dlg?.dismiss()
+            a.showDialog(
+                "Empfehlung löschen",
+                a.messageView("„$titel“ wird ausgeblendet. Über „Gelöschte Empfehlungen wiederherstellen“ am Ende der Seite holst du sie zurück."),
+                positive = "Löschen",
+                positiveDanger = true
+            ) {
+                val n = pflege.eigen(diag, key) ?: Eigen()
+                n.hidden = true
+                n.titel = titel
+                pflege.eigenSpeichern(diag, key, n)
+                zeige()
+                true
+            }
+        }, a.lp(mp, wc))
+        dlg = a.showDialog(titel, sv, negative = "Schließen")
+    }
+
+    // Fenster hinter dem Reiter: Farbe wählen und eigene Anmerkung direkt bearbeiten
+    private fun notizDialog(diag: String, key: String, titel: String) {
+        val eg = pflege.eigen(diag, key) ?: Eigen()
+        var marker = if (eg.marker.isEmpty()) "blau" else eg.marker
+        var note = eg.note
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        col.addView(a.label("Reiter", 12f, a.cTextDim, true), a.lp(mp, wc, 0f, 2, 0, 0, 4))
+        val namen = listOf("Rot", "Grün", "Blau")
+        val codes = listOf("rot", "gruen", "blau")
+        chips(col, namen, 3, { o -> marker == codes[namen.indexOf(o)] }, { o -> marker = codes[namen.indexOf(o)] })
+        feld(col, "Anmerkung", "Eigene Notiz zu dieser Empfehlung …", note, 2) { note = it }
+        a.showDialog(
+            titel, sv,
+            positive = "Speichern",
+            negative = "Reiter entfernen",
+            onNegative = {
+                val n = pflege.eigen(diag, key)
+                if (n != null) {
+                    n.marker = ""
+                    n.note = ""
+                    pflege.eigenSpeichern(diag, key, n)
+                }
+                zeige()
+            },
+            tall = true
+        ) {
+            val n = pflege.eigen(diag, key) ?: Eigen()
+            n.marker = marker
+            n.note = note.trim()
+            n.titel = titel
+            pflege.eigenSpeichern(diag, key, n)
+            zeige()
+            true
+        }
+    }
+
+    private fun bearbeitenDialog(
+        diag: String, key: String, orig: String, aktuell: String, name0: String?, nameAkt: String?
+    ) {
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        var name = nameAkt ?: ""
+        var text = aktuell
+        if (name0 != null) feld(col, "Name", "", name, 0) { name = it }
+        feld(col, if (name0 != null) "Dosierung / Hinweis" else "Text", "", text, 2) { text = it }
+        if (name0 != null) {
+            col.addView(
+                a.messageView("Hinweis: Eine geänderte Dosierung wird nicht mehr nach Gewicht umgerechnet."),
+                a.lp(mp, wc, 0f, 0, 8, 0, 0)
+            )
+        }
+        a.showDialog(
+            "Empfehlung bearbeiten", sv,
+            positive = "Speichern",
+            negative = "Original",
+            onNegative = {
+                val n = pflege.eigen(diag, key)
+                if (n != null) {
+                    n.edit = ""
+                    n.editName = ""
+                    pflege.eigenSpeichern(diag, key, n)
+                }
+                zeige()
+            },
+            tall = true
+        ) {
+            val t = text.trim()
+            if (t.isEmpty()) {
+                toast("Bitte einen Text eingeben")
+                return@showDialog false
+            }
+            val n = pflege.eigen(diag, key) ?: Eigen()
+            n.edit = if (t == orig.trim()) "" else t
+            n.editName = if (name0 != null && name.isNotBlank() && name.trim() != name0.trim()) name.trim() else ""
+            n.titel = (name0 ?: orig).take(80)
+            pflege.eigenSpeichern(diag, key, n)
+            zeige()
+            true
+        }
+    }
+
+    private fun wiederherstellenDialog(diag: String, liste: List<Pair<String, Eigen>>) {
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        var dlg: Dialog? = null
+        for ((key, eg) in liste) {
+            col.addView(
+                zeilenRow(eg.titel.ifBlank { "(ohne Titel)" }, "Antippen zum Wiederherstellen") {
+                    dlg?.dismiss()
+                    val n = pflege.eigen(diag, key)
+                    if (n != null) {
+                        n.hidden = false
+                        pflege.eigenSpeichern(diag, key, n)
+                    }
+                    zeige()
+                },
+                a.lp(mp, wc, 0f, 0, 0, 0, 8)
+            )
+        }
+        dlg = a.showDialog("Gelöschte Empfehlungen", sv, negative = "Schließen", tall = true)
     }
 
     // ---------------------------------------------------------------
@@ -807,7 +1088,16 @@ class BehandlungScreen(private val a: MainActivity) {
             if (t.startsWith("!")) z.add(Zeile(2, t.substring(1))) else z.add(Zeile(1, t))
         }
         if (anp.schwanger) regel(m.schwanger)
-        for (al in anp.allergien) regel(m.allergie[al])
+        for (al in anp.allergien) {
+            if (al.startsWith(sonstPraefix)) {
+                val w = al.removePrefix(sonstPraefix).trim()
+                if (w.length >= 3 && m.name.contains(w, ignoreCase = true)) {
+                    z.add(Zeile(2, "Angegebene Allergie ($w) – Wirkstoff nicht geeignet → Alternative aus anderer Wirkstoffklasse ärztlich wählen."))
+                }
+            } else {
+                regel(m.allergie[al])
+            }
+        }
         if (anp.niere) regel(m.niere)
         if (anp.asthma) regel(m.asthmaHerz)
         if (anp.diabetes) regel(m.diabetes)
@@ -854,12 +1144,21 @@ class BehandlungScreen(private val a: MainActivity) {
             card.addView(tv, a.lp(mp, wc, 0f, 0, 4, 0, 0))
         }
         for (r in regeln.sortedByDescending { it.stufe }) {
-            card.addView(hinweisLabel(r.stufe, r.text), a.lp(mp, wc, 0f, 0, 6, 0, 0))
+            val teile = r.text.split("→", limit = 2)
+            card.addView(hinweisLabel(r.stufe, teile[0].trim()), a.lp(mp, wc, 0f, 0, 6, 0, 0))
+            if (teile.size > 1 && teile[1].isNotBlank()) {
+                val alt = a.label("➜ Alternative: " + teile[1].trim(), 13f, gruen, true)
+                alt.setLineSpacing(a.dp(2).toFloat(), 1f)
+                card.addView(alt, a.lp(mp, wc, 0f, 0, 2, 0, 0))
+            }
         }
         return card
     }
 
-    // Nur Felder anbieten, die für diese Empfehlung etwas ändern
+    private val allergieListe = listOf(BehandlungDaten.BL, BehandlungDaten.SULF, BehandlungDaten.FQ, BehandlungDaten.AG)
+    private val sonstPraefix = "Sonstige: "
+
+    // Allergien werden immer angeboten; die übrigen Felder nur, wenn sie für diese Empfehlung etwas ändern
     private fun anpDialog(erg: Ergebnis) {
         val needGewicht = erg.meds.any { it.kgMg != null }
         val needAlter = erg.meds.any { it.kind != null }
@@ -867,16 +1166,7 @@ class BehandlungScreen(private val a: MainActivity) {
         val needNiere = erg.meds.any { it.niere != null }
         val needAsthma = erg.meds.any { it.asthmaHerz != null }
         val needDiabetes = erg.meds.any { it.diabetes != null }
-        val allergien = erg.meds.flatMap { it.allergie.keys }.distinct()
-
-        if (!needGewicht && !needAlter && !needSchwanger && !needNiere && !needAsthma && !needDiabetes && allergien.isEmpty()) {
-            a.showDialog(
-                "Anpassungen",
-                a.messageView("Für diese Empfehlung gibt es keine Anpassungsfelder – Gewicht, Schwangerschaft oder Allergien würden hier nichts ändern."),
-                negative = "Schließen"
-            )
-            return
-        }
+        val betroffen = erg.meds.flatMap { it.allergie.keys }.distinct()
 
         val col = LinearLayout(a)
         col.orientation = LinearLayout.VERTICAL
@@ -891,8 +1181,10 @@ class BehandlungScreen(private val a: MainActivity) {
         lokal.asthma = anp.asthma
         lokal.diabetes = anp.diabetes
         lokal.allergien.addAll(anp.allergien)
+        var sonst = lokal.allergien.firstOrNull { it.startsWith(sonstPraefix) }?.removePrefix(sonstPraefix) ?: ""
+        lokal.allergien.removeAll { it.startsWith(sonstPraefix) }
 
-        col.addView(a.messageView("Es werden nur Felder angezeigt, die für diese Empfehlung etwas ändern. Leer lassen, was nicht zutrifft."))
+        col.addView(a.messageView("Leer lassen, was nicht zutrifft. Allergien sind immer wählbar; die übrigen Felder erscheinen nur, wenn sie für diese Empfehlung etwas ändern."))
         if (needGewicht) feld(col, "Gewicht (kg)", "z. B. 70", lokal.gewicht, 1) { lokal.gewicht = it }
         if (needAlter) feld(col, "Alter (Jahre)", "z. B. 8", lokal.alter, 1) { lokal.alter = it }
 
@@ -924,14 +1216,20 @@ class BehandlungScreen(private val a: MainActivity) {
                 }
             )
         }
-        if (allergien.isNotEmpty()) {
-            col.addView(a.label("Allergien", 12f, a.cTextDim, true), a.lp(mp, wc, 0f, 2, 12, 0, 4))
-            chips(
-                col, allergien, 1,
-                { o -> lokal.allergien.contains(o) },
-                { o -> if (!lokal.allergien.remove(o)) lokal.allergien.add(o) }
-            )
+
+        col.addView(a.label("Allergien", 12f, a.cTextDim, true), a.lp(mp, wc, 0f, 2, 12, 0, 4))
+        chips(
+            col, allergieListe, 1,
+            { o -> lokal.allergien.contains(o) },
+            { o -> if (!lokal.allergien.remove(o)) lokal.allergien.add(o) }
+        )
+        val info = if (betroffen.isEmpty()) {
+            "In dieser Empfehlung ist kein Medikament von diesen Allergien betroffen."
+        } else {
+            "Betrifft diese Empfehlung: " + betroffen.joinToString(", ") + ". Bei Allergie erscheint am Medikament die Alternative."
         }
+        col.addView(a.label(info, 12f, a.cTextFaint), a.lp(mp, wc, 0f, 2, 2, 0, 0))
+        feld(col, "Andere Allergie (Wirkstoff)", "z. B. Clindamycin", sonst, 0) { sonst = it }
 
         a.showDialog(
             "Anpassungen",
@@ -953,6 +1251,7 @@ class BehandlungScreen(private val a: MainActivity) {
             anp.diabetes = lokal.diabetes
             anp.allergien.clear()
             anp.allergien.addAll(lokal.allergien)
+            if (sonst.isNotBlank()) anp.allergien.add(sonstPraefix + sonst.trim())
             baumSpeichern()
             zeige()
             true

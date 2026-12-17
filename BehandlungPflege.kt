@@ -25,6 +25,21 @@ fun Ergebnis.mit(
     warnung: String? = this.warnung
 ): Ergebnis = Ergebnis(diagnose, meds, massnahmen, kontrolle, warnung, kortison, quelle)
 
+// Eigene Änderungen an einer vorgefertigten Empfehlung: ausgeblendet, Reiter (rot/gruen/blau), Anmerkung, Text
+class Eigen(
+    var hidden: Boolean = false,
+    var marker: String = "",
+    var note: String = "",
+    var edit: String = "",
+    var editName: String = "",
+    var titel: String = ""
+) {
+    fun leer(): Boolean = !hidden && marker.isEmpty() && note.isBlank() && edit.isBlank() && editName.isBlank()
+}
+
+fun Med.mitNameDosis(n: String, d: String, gewichtBehalten: Boolean): Med =
+    Med(n, d, if (gewichtBehalten) kgMg else null, gaben, if (gewichtBehalten) maxTag else null, schwanger, allergie, niere, asthmaHerz, diabetes, kind)
+
 class Ergaenzung(val id: String, var typ: String, var text: String, var quelle: String)
 
 class Aenderung(
@@ -49,6 +64,7 @@ class BehandlungPflege(private val prefs: SharedPreferences) {
         private const val K_AEND = "aenderungen"
         private const val K_ENTSCH = "pruef_entschieden"
         private const val K_DATUM = "pruef_datum"
+        private const val K_EIGEN = "eigen"
         private val KEYS = setOf("TYP", "TEXT", "QUELLE", "FELD", "DIAGNOSE", "MED", "ALT", "NEU", "GRUND")
     }
 
@@ -384,6 +400,49 @@ class BehandlungPflege(private val prefs: SharedPreferences) {
             if (c.quelle.isNotBlank()) quellen.add(c.quelle.trim())
         }
         return Angepasst(e.mit(meds, mass, kontrolle, warnung), neu, quellen.distinct())
+    }
+
+    // ---------------------------------------------------------------
+    // Eigene Änderungen an vorgefertigten Empfehlungen
+    // ---------------------------------------------------------------
+
+    fun eigenMap(diag: String): MutableMap<String, Eigen> {
+        val out = LinkedHashMap<String, Eigen>()
+        try {
+            val d = obj(K_EIGEN).optJSONObject(diag) ?: return out
+            val ks = d.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val o = d.getJSONObject(k)
+                out[k] = Eigen(o.optBoolean("h"), o.optString("m"), o.optString("n"), o.optString("e"), o.optString("en"), o.optString("t"))
+            }
+        } catch (e: Exception) {
+        }
+        return out
+    }
+
+    fun eigen(diag: String, key: String): Eigen? = eigenMap(diag)[key]
+
+    fun eigenSpeichern(diag: String, key: String, e: Eigen) {
+        try {
+            val root = obj(K_EIGEN)
+            val d = root.optJSONObject(diag) ?: JSONObject()
+            if (e.leer()) {
+                d.remove(key)
+            } else {
+                val o = JSONObject()
+                o.put("h", e.hidden)
+                o.put("m", e.marker)
+                o.put("n", e.note)
+                o.put("e", e.edit)
+                o.put("en", e.editName)
+                o.put("t", e.titel)
+                d.put(key, o)
+            }
+            if (d.length() == 0) root.remove(diag) else root.put(diag, d)
+            prefs.edit().putString(K_EIGEN, root.toString()).apply()
+        } catch (ex: Exception) {
+        }
     }
 
     // ---------------------------------------------------------------
