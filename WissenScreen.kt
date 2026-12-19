@@ -44,9 +44,12 @@ class WissenScreen(private val a: MainActivity) {
     private val auswahl = mutableSetOf<String>()
     private var listeBox: LinearLayout? = null
     private var leiste: LinearLayout? = null
+    // Ansicht 3 = Bereich "Behandlung" (eigene Klasse BehandlungScreen)
+    private val behandlung by lazy { BehandlungScreen(a) { zurUebersicht() } }
 
     init {
         laden()
+        nachtragEinspielen()
     }
 
     // ---------------------------------------------------------------
@@ -96,6 +99,29 @@ class WissenScreen(private val a: MainActivity) {
         }
     }
 
+    // Spielt neue Einträge aus WissenNachtrag genau einmal ein (gemerkt über die ID), damit Löschen/Ändern bleibt
+    private fun nachtragEinspielen() {
+        try {
+            val p = a.getSharedPreferences("quackmed_wissen_nachtrag", Context.MODE_PRIVATE)
+            val schon = (p.getStringSet("ids", null) ?: emptySet<String>()).toMutableSet()
+            var neu = false
+            for (n in WissenNachtrag.liste) {
+                if (schon.contains(n.id)) continue
+                val k = kats.firstOrNull { it.name.equals(n.kat, ignoreCase = true) }
+                    ?: Kategorie(n.kat).also { kats.add(it) }
+                if (k.eintraege.none { it.id == n.id }) k.eintraege.add(Eintrag(n.id, n.titel, n.text))
+                schon.add(n.id)
+                neu = true
+            }
+            if (neu) {
+                speichern()
+                p.edit().putStringSet("ids", schon.toSet()).apply()
+            }
+        } catch (e: Exception) {
+            // Nachträge sind Komfort – Fehler dürfen die App nicht stören
+        }
+    }
+
     private fun speichern() {
         try {
             val root = JSONObject()
@@ -132,48 +158,6 @@ class WissenScreen(private val a: MainActivity) {
     // Navigation
     // ---------------------------------------------------------------
 
-    // Für das Gesamt-Backup
-    fun exportJson(): JSONObject {
-        val root = JSONObject()
-        root.put("version", 1)
-        val arr = JSONArray()
-        for (k in kats) {
-            val o = JSONObject()
-            o.put("name", k.name)
-            val es = JSONArray()
-            for (e in k.eintraege) {
-                val eo = JSONObject()
-                eo.put("id", e.id)
-                eo.put("titel", e.titel)
-                eo.put("text", e.text)
-                es.put(eo)
-            }
-            o.put("eintraege", es)
-            arr.put(o)
-        }
-        root.put("kategorien", arr)
-        return root
-    }
-
-    fun importJson(o: JSONObject) {
-        val alt = kats.toList()
-        try {
-            kats.clear()
-            parse(o.toString())
-            speichern()
-        } catch (e: Exception) {
-            kats.clear()
-            kats.addAll(alt)
-            toast("Wissen konnte nicht wiederhergestellt werden")
-        }
-        aktKat = null
-        aktEintrag = null
-        ansicht = 0
-        suche = ""
-        auswahlModus = false
-        auswahl.clear()
-    }
-
     fun build(): View {
         val k0 = aktKat
         if (k0 != null && !kats.contains(k0)) {
@@ -189,6 +173,7 @@ class WissenScreen(private val a: MainActivity) {
             if (ansicht == 2) ansicht = 1
         }
         return when {
+            ansicht == 3 -> behandlung.build()
             ansicht == 1 && k != null -> bauKategorie(k)
             ansicht == 2 && k != null && e != null -> bauEintrag(k, e)
             else -> {
@@ -214,6 +199,13 @@ class WissenScreen(private val a: MainActivity) {
 
     // Gibt true zurück, wenn der Zurück-Knopf hier schon behandelt wurde
     fun onBack(): Boolean {
+        if (ansicht == 3) {
+            if (!behandlung.onBack()) {
+                ansicht = 0
+                zeige()
+            }
+            return true
+        }
         if (ansicht == 2) {
             aktEintrag = null
             ansicht = 1
@@ -388,11 +380,13 @@ class WissenScreen(private val a: MainActivity) {
         root.addView(a.label("Wissen", 24f, a.cText, true), a.lp(mp, wc, 0f, 0, 12, 0, 2))
         root.addView(a.label("$gesamt Einträge in ${kats.size} Kategorien", 13f, a.cTextDim), a.lp(mp, wc, 0f, 0, 0, 0, 12))
 
-        val oben = LinearLayout(a)
-        oben.orientation = LinearLayout.HORIZONTAL
-        oben.addView(a.makeButton("Brillenrechner  ›", a.kPrimary) { a.openBrillenrechner() }, a.lp(0, wc, 1.6f, 0, 0, 6, 0))
-        oben.addView(a.makeButton("Backup", a.kSecondary) { a.showBackupMenu() }, a.lp(0, wc, 1f, 6, 0, 0, 0))
-        root.addView(oben, a.lp(mp, wc, 0f, 0, 0, 0, 12))
+        root.addView(
+            a.makeButton("Behandlung  ›", a.kPrimary) {
+                ansicht = 3
+                zeige()
+            },
+            a.lp(mp, wc, 0f, 0, 0, 0, 12)
+        )
 
         val sf = a.styledEdit("Suchen in allen Einträgen …", suche, false)
         sf.inputType = InputType.TYPE_CLASS_TEXT
