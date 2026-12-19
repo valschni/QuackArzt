@@ -750,6 +750,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
                 notizPill(boxK, rk, elK)
                 inhalt.addView(boxK, a.lp(mp, wc, 0f, 0, 0, 0, 10))
             }
+            Unit
         }
         if (ausgeblendet > 0) {
             inhalt.addView(
