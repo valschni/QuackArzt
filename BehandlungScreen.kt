@@ -34,9 +34,11 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
     private val gruen = Color.parseColor("#2FA36B")
     private val handler = Handler(Looper.getMainLooper())
     private val eig = EigeneBehandlung(prefs)
+    private val aend = EigeneAenderungen(prefs)
     private var fundCache: List<Fund>? = null
     private var suchText = ""
     private var notfallModus = false
+    private var editMode = false
 
     private val presets = mapOf(
         "Prednisolon" to listOf(1.0, 5.0, 10.0, 20.0, 50.0),
@@ -251,6 +253,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         onLong: (() -> Unit)? = null,
         eigen: Boolean = false,
         notfall: Boolean = false,
+        farbe: Int? = null,
         onClick: () -> Unit
     ): LinearLayout {
         val row = LinearLayout(a)
@@ -262,7 +265,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         row.isFocusable = true
         val col = LinearLayout(a)
         col.orientation = LinearLayout.VERTICAL
-        col.addView(a.label(titel, 15.5f, if (notfall) a.cRed else if (eigen) a.cGold else a.cText, true))
+        col.addView(a.label(titel, 15.5f, if (notfall) a.cRed else if (farbe != null) farbe else if (eigen) a.cGold else a.cText, true))
         if (untertitel.isNotBlank()) {
             val s = a.label(untertitel, 12.5f, a.cTextDim)
             s.setPadding(0, a.dp(3), 0, 0)
@@ -514,8 +517,11 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         kopf.orientation = LinearLayout.HORIZONTAL
         kopf.gravity = Gravity.CENTER_VERTICAL
         kopf.addView(a.makeButton("‹ Zurück", a.kGhost, true) { onBack() })
+        kopf.addView(View(a), LinearLayout.LayoutParams(0, a.dp(1), 1f))
+        kopf.addView(editButton())
         root.addView(kopf, a.lp(mp, wc, 0f, 0, 10, 0, 4))
         root.addView(a.label(b.titel, 22f, a.cText, true), a.lp(mp, wc, 0f, 2, 0, 0, 8))
+        if (editMode) root.addView(editHinweis())
 
         val scroll = ScrollView(a)
         scroll.isVerticalScrollBarEnabled = false
@@ -532,27 +538,49 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
             n = w.ziel
         }
 
-        inhalt.addView(a.label(k.frage, 19f, a.cText, true), a.lp(mp, wc, 0f, 2, 12, 0, 12))
+        val pk = eig.schluessel(k) ?: ""
+        val aeF = aend.get(pk, "f|")
+        val frageText = aeF?.text ?: k.frage
+        val fv = a.label(frageText, 19f, if (aeF?.text != null) aend.farbe() else a.cText, true)
+        bedienbar(fv) { elementMenue(pk, "f|", frageText, { punktEditDialog(pk, "f|", k.frage) }, null, false) }
+        inhalt.addView(fv, a.lp(mp, wc, 0f, 2, 12, 0, if (aend.get(pk, "f|")?.reiter == true) 4 else 12))
+        notizPill(inhalt, pk, "f|")
         // Notfälle zuerst (Anzeige-Reihenfolge); der Pfad nutzt weiter den echten Index i
         val reihenfolge = k.wahlen.indices.sortedBy { idx ->
             val z = k.wahlen[idx].ziel
             val ze = z.ergebnis
             if (ze != null) { if (istNotfall(ze)) 0 else 2 } else { if (hatNotfall(z)) 1 else 2 }
         }
+        var versteckt = 0
         for (i in reihenfolge) {
             val w = k.wahlen[i]
+            val el = "c|" + w.text
+            val ae = aend.get(pk, el)
+            if (ae != null && ae.weg) {
+                versteckt++
+                continue
+            }
             val eid = eig.eigenId(w.ziel)
             val ze = w.ziel.ergebnis
             val leafNotfall = ze != null && istNotfall(ze)
             val astNotfall = ze == null && hatNotfall(w.ziel)
-            inhalt.addView(
-                zeilenRow(
-                    (if (leafNotfall) "❗ " else "") + (if (eid != null) "✎ " else "") + w.text,
-                    if (astNotfall) "enthält Notfälle ❗" else "",
-                    if (eid != null) ({ astMenue(w.ziel) }) else null,
-                    eid != null,
-                    leafNotfall
-                ) {
+            val anzeige = ae?.text ?: w.text
+            val menu: () -> Unit = if (eid != null) {
+                { astMenue(w.ziel) }
+            } else {
+                { elementMenue(pk, el, anzeige, { punktEditDialog(pk, el, w.text) }, null) }
+            }
+            val zeileV = zeilenRow(
+                (if (leafNotfall) "❗ " else "") + (if (eid != null) "✎ " else "") + anzeige,
+                if (astNotfall) "enthält Notfälle ❗" else "",
+                menu,
+                eid != null,
+                leafNotfall,
+                if (ae?.text != null) aend.farbe() else null
+            ) {
+                if (editMode) {
+                    menu()
+                } else {
                     pfad.add(i)
                     if (w.ziel.ergebnis != null) {
                         ansicht = 2
@@ -560,6 +588,19 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
                     } else {
                         ansicht = 1
                     }
+                    zeige()
+                }
+            }
+            val wrap = LinearLayout(a)
+            wrap.orientation = LinearLayout.VERTICAL
+            wrap.addView(zeileV)
+            notizPill(wrap, pk, el)
+            inhalt.addView(wrap, a.lp(mp, wc, 0f, 0, 0, 0, 10))
+        }
+        if (versteckt > 0) {
+            inhalt.addView(
+                a.makeButton("Ausgeblendete Äste wieder einblenden ($versteckt)", a.kSecondary, true) {
+                    aend.zeigeAlle(pk)
                     zeige()
                 },
                 a.lp(mp, wc, 0f, 0, 0, 0, 10)
@@ -604,6 +645,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         kopf.gravity = Gravity.CENTER_VERTICAL
         kopf.addView(a.makeButton("‹ Zurück", a.kGhost, true) { onBack() })
         kopf.addView(View(a), LinearLayout.LayoutParams(0, a.dp(1), 1f))
+        kopf.addView(editButton(), a.lp(wc, wc, 0f, 0, 0, 6, 0))
         kopf.addView(a.makeButton("Menü", a.kGhost, true) {
             baum = null
             pfad.clear()
@@ -620,7 +662,13 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         scroll.addView(inhalt)
 
         inhalt.addView(kleinTitel("VERDACHTSDIAGNOSE"), a.lp(mp, wc, 0f, 2, 6, 0, 4))
-        inhalt.addView(a.label(erg.diagnose, 20f, a.cText, true), a.lp(mp, wc, 0f, 2, 0, 0, 6))
+        val rk0 = ergebnisKey()
+        val aeD = aend.get(rk0, "d|")
+        val diagText = aeD?.text ?: erg.diagnose
+        val dv = a.label(diagText, 20f, if (aeD?.text != null) aend.farbe() else a.cText, true)
+        bedienbar(dv) { elementMenue(rk0, "d|", diagText, { punktEditDialog(rk0, "d|", erg.diagnose) }, null, false) }
+        inhalt.addView(dv, a.lp(mp, wc, 0f, 2, 0, 0, 6))
+        notizPill(inhalt, rk0, "d|")
         if (istNotfall(erg)) {
             inhalt.addView(a.label("❗ NOTFALL – nicht vertrösten", 13f, a.cRed, true), a.lp(mp, wc, 0f, 2, 0, 0, 6))
         }
@@ -634,43 +682,105 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
             inhalt.addView(s, a.lp(mp, wc, 0f, 2, 0, 0, 8))
         }
 
-        if (erg.warnung != null) {
+        val aeW = aend.get(rk0, "w|")
+        val warnWeg = aeW != null && aeW.weg
+        if (erg.warnung != null && !warnWeg) {
             val w = kartenBox(a.cRed)
-            w.addView(hinweisLabel(2, erg.warnung))
+            val wt = aeW?.text ?: erg.warnung
+            w.addView(hinweisLabel(2, wt))
+            bedienbar(w) { elementMenue(rk0, "w|", wt, { punktEditDialog(rk0, "w|", erg.warnung) }, null) }
+            notizPill(w, rk0, "w|")
             inhalt.addView(w, a.lp(mp, wc, 0f, 0, 4, 0, 10))
         }
 
+        val rk = rk0
+        var ausgeblendet = if (erg.warnung != null && warnWeg) 1 else 0
+
         inhalt.addView(kleinTitel("THERAPIEEMPFEHLUNG"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
-        if (erg.meds.isEmpty()) {
+        val exMed = aend.extras(rk).filter { it.art == "m" }
+        var medsSichtbar = 0
+        for (m in erg.meds) {
+            val el = "m|" + m.name
+            val ae0 = aend.get(rk, el)
+            if (ae0 != null && ae0.weg) {
+                ausgeblendet++
+                continue
+            }
+            medsSichtbar++
+            inhalt.addView(medKarte(m, rk, el), a.lp(mp, wc, 0f, 0, 0, 0, 10))
+        }
+        for (x in exMed) {
+            medsSichtbar++
+            inhalt.addView(extraMedKarte(rk, x), a.lp(mp, wc, 0f, 0, 0, 0, 10))
+        }
+        if (medsSichtbar == 0) {
             inhalt.addView(a.messageView("Keine Medikamentengabe vorgesehen – siehe Maßnahmen."), a.lp(mp, wc, 0f, 0, 0, 0, 8))
         }
-        for (m in erg.meds) inhalt.addView(medKarte(m), a.lp(mp, wc, 0f, 0, 0, 0, 10))
+        inhalt.addView(a.makeButton("+ Eigenes Medikament", a.kSecondary, true) { extraDialog(rk, "m", null) }, a.lp(mp, wc, 0f, 0, 0, 0, 10))
 
-        if (erg.massnahmen.isNotEmpty()) {
-            inhalt.addView(kleinTitel("MASSNAHMEN & HINTERGRUND"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
+        inhalt.addView(kleinTitel("MASSNAHMEN & HINTERGRUND"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
+        val punkteViews = mutableListOf<View>()
+        for (t in erg.massnahmen) {
+            val v = punktView(rk, "x|" + t.take(60), t, 13.5f, "• ")
+            if (v == null) ausgeblendet++ else punkteViews.add(v)
+        }
+        for (x in aend.extras(rk).filter { it.art == "x" }) punkteViews.add(extraPunktView(rk, x))
+        if (punkteViews.isNotEmpty()) {
             val box = kartenBox()
-            for ((i, t) in erg.massnahmen.withIndex()) {
-                val tv = a.label("• $t", 13.5f, a.cTextSoft)
-                tv.setLineSpacing(a.dp(2).toFloat(), 1f)
-                box.addView(tv, a.lp(mp, wc, 0f, 0, if (i == 0) 0 else 6, 0, 0))
+            for ((i, v) in punkteViews.withIndex()) {
+                box.addView(v, a.lp(mp, wc, 0f, 0, if (i == 0) 0 else 6, 0, 0))
             }
             inhalt.addView(box, a.lp(mp, wc, 0f, 0, 0, 0, 10))
         }
-        if (erg.kontrolle.isNotBlank()) {
-            inhalt.addView(kleinTitel("KONTROLLE"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
-            val box = kartenBox()
-            val tv = a.label(erg.kontrolle, 13.5f, a.cTextSoft)
-            tv.setLineSpacing(a.dp(2).toFloat(), 1f)
-            box.addView(tv)
-            inhalt.addView(box, a.lp(mp, wc, 0f, 0, 0, 0, 10))
+        inhalt.addView(a.makeButton("+ Eigener Punkt", a.kSecondary, true) { extraDialog(rk, "x", null) }, a.lp(mp, wc, 0f, 0, 0, 0, 10))
+
+        run {
+            val elK = "k|"
+            val aeK = aend.get(rk, elK)
+            if (aeK != null && aeK.weg) {
+                ausgeblendet++
+            } else if (erg.kontrolle.isNotBlank()) {
+                inhalt.addView(kleinTitel("KONTROLLE"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
+                val boxK = kartenBox()
+                val tK = aeK?.text ?: erg.kontrolle
+                val tvK = a.label(tK, 13.5f, if (aeK?.text != null) aend.farbe() else a.cTextSoft)
+                tvK.setLineSpacing(a.dp(2).toFloat(), 1f)
+                bedienbar(tvK) { elementMenue(rk, elK, tK, { punktEditDialog(rk, elK, erg.kontrolle) }, null) }
+                boxK.addView(tvK)
+                notizPill(boxK, rk, elK)
+                inhalt.addView(boxK, a.lp(mp, wc, 0f, 0, 0, 0, 10))
+            }
         }
+        if (ausgeblendet > 0) {
+            inhalt.addView(
+                a.makeButton("Ausgeblendete Punkte wieder einblenden ($ausgeblendet)", a.kSecondary, true) {
+                    aend.zeigeAlle(rk)
+                    zeige()
+                },
+                a.lp(mp, wc, 0f, 0, 0, 0, 10)
+            )
+        }
+        val leg = a.label(
+            "Oben „✎ Bearbeiten“ antippen, dann Überschrift, Medikament, Punkt, Warnung oder Quelle antippen (oder lange drücken): ändern, ausblenden, Reiter mit Zusatzinfos. Farbig = von dir geändert oder ergänzt.",
+            11.5f, a.cTextFaint
+        )
+        leg.setLineSpacing(a.dp(2).toFloat(), 1f)
+        inhalt.addView(leg, a.lp(mp, wc, 0f, 2, 0, 2, 6))
+        inhalt.addView(
+            a.makeButton("Farbe für Änderungen: " + EigeneAenderungen.NAMEN[aend.farbeIdx], a.kSecondary, true) { farbeDialog() },
+            a.lp(mp, wc, 0f, 0, 0, 0, 10)
+        )
 
         if (erg.quelle.isNotBlank()) {
             inhalt.addView(kleinTitel("QUELLE"), a.lp(mp, wc, 0f, 2, 8, 0, 8))
             val qBox = kartenBox()
-            val qv = a.label(erg.quelle, 12.5f, a.cTextDim)
+            val aeQ = aend.get(rk, "q|")
+            val qText = aeQ?.text ?: erg.quelle
+            val qv = a.label(qText, 12.5f, if (aeQ?.text != null) aend.farbe() else a.cTextDim)
             qv.setLineSpacing(a.dp(2).toFloat(), 1f)
+            bedienbar(qv) { elementMenue(rk, "q|", qText, { punktEditDialog(rk, "q|", erg.quelle) }, null, false) }
             qBox.addView(qv)
+            notizPill(qBox, rk, "q|")
             inhalt.addView(qBox, a.lp(mp, wc, 0f, 0, 0, 0, 10))
         }
 
@@ -752,13 +862,16 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         return z
     }
 
-    private fun medKarte(m: Med): LinearLayout {
+    private fun medKarte(m: Med, rk: String, el: String): LinearLayout {
+        val ae = aend.get(rk, el)
+        val medName = ae?.name ?: m.name
+        val dosisT = ae?.text ?: m.dosis
         val regeln = bewerte(m)
         val ungeeignet = regeln.any { it.stufe == 2 }
         val card = kartenBox(if (ungeeignet) a.cRed else a.cStroke)
 
-        val nameText = if (ungeeignet) "❗ " + m.name else m.name
-        card.addView(a.label(nameText, 15f, if (ungeeignet) a.cRed else a.cText, true))
+        val nameText = if (ungeeignet) "❗ " + medName else medName
+        card.addView(a.label(nameText, 15f, if (ungeeignet) a.cRed else if (ae?.name != null) aend.farbe() else a.cText, true))
 
         val kg = RxMath.zahl(anp.gewicht)
         val kgMg = m.kgMg
@@ -781,17 +894,19 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
             val tv = a.label(zeile, 14f, gruen, true)
             tv.setLineSpacing(a.dp(2).toFloat(), 1f)
             card.addView(tv, a.lp(mp, wc, 0f, 0, 4, 0, 0))
-            val std = a.label("Standard: ${m.dosis}", 12.5f, a.cTextDim)
+            val std = a.label("Standard: ${dosisT}", 12.5f, if (ae?.text != null) aend.farbe() else a.cTextDim)
             std.setLineSpacing(a.dp(2).toFloat(), 1f)
             card.addView(std, a.lp(mp, wc, 0f, 0, 4, 0, 0))
         } else {
-            val tv = a.label(m.dosis, 14f, a.cTextSoft)
+            val tv = a.label(dosisT, 14f, if (ae?.text != null) aend.farbe() else a.cTextSoft)
             tv.setLineSpacing(a.dp(2).toFloat(), 1f)
             card.addView(tv, a.lp(mp, wc, 0f, 0, 4, 0, 0))
         }
         for (r in regeln.sortedByDescending { it.stufe }) {
             card.addView(hinweisLabel(r.stufe, r.text), a.lp(mp, wc, 0f, 0, 6, 0, 0))
         }
+        notizPill(card, rk, el)
+        bedienbar(card) { elementMenue(rk, el, medName, { medEditDialog(rk, el, m) }, null) }
         return card
     }
 
@@ -1229,6 +1344,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         val o = JSONObject()
         try {
             o.put("eigen", JSONObject(eig.toJson()))
+            o.put("aenderungen", JSONObject(aend.toJson()))
             o.put("verlaufBaum", prefs.getString("baum", "[]"))
             o.put("verlaufTab", prefs.getString("tab", "[]"))
         } catch (e: Exception) {
@@ -1240,6 +1356,8 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         try {
             val e = o.optJSONObject("eigen")
             if (e != null) eig.ersetzeAlles(e.toString())
+            val ae = o.optJSONObject("aenderungen")
+            if (ae != null) aend.ersetzeAlles(ae.toString())
             prefs.edit()
                 .putString("baum", o.optString("verlaufBaum", "[]"))
                 .putString("tab", o.optString("verlaufTab", "[]"))
@@ -1252,6 +1370,257 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         anp.zuruecksetzen()
         ansicht = 0
         notfallModus = false
+    }
+
+    // ---------------------------------------------------------------
+    // Änderungen an Empfehlungen: ändern, ausblenden, eigene Punkte, Reiter mit Zusatzinfos
+    // ---------------------------------------------------------------
+
+    // Stabiler Schlüssel der aktuellen Empfehlung (gleiches Schema wie bei den eigenen Ästen)
+    private fun ergebnisKey(): String {
+        val b = baum ?: return ""
+        val sb = StringBuilder(b.id)
+        var n = b.start
+        for (i in pfad) {
+            if (i < 0 || i >= n.wahlen.size) break
+            val w = n.wahlen[i]
+            val id = eig.eigenId(w.ziel)
+            sb.append(EigeneBehandlung.SEP).append(if (id != null) "#" + id else w.text)
+            n = w.ziel
+        }
+        return sb.toString()
+    }
+
+    // Lange drücken öffnet das Menü; im Bearbeiten-Modus genügt ein Antippen
+    private fun bedienbar(v: View, open: () -> Unit) {
+        v.setOnLongClickListener {
+            open()
+            true
+        }
+        if (editMode) v.setOnClickListener { open() }
+    }
+
+    private fun editButton(): TextView =
+        a.makeButton(if (editMode) "✓ Fertig" else "✎ Bearbeiten", if (editMode) a.kPrimary else a.kSecondary, true) {
+            editMode = !editMode
+            zeige()
+        }
+
+    private fun editHinweis(): TextView {
+        val t = a.label("Bearbeiten-Modus: Antippen öffnet das Menü (ändern, ausblenden, Reiter).", 12f, a.cPrimaryLight, true)
+        t.setPadding(a.dp(2), 0, 0, a.dp(6))
+        return t
+    }
+
+    private fun notizPill(parent: LinearLayout, rk: String, el: String) {
+        val ae = aend.get(rk, el) ?: return
+        if (!ae.reiter) return
+        val idx = ae.notizFarbe.coerceIn(0, EigeneAenderungen.FARBEN.size - 1)
+        val tv = a.label("▸ Zusatzinfo" + (if (ae.notiz.isBlank()) " (leer)" else ""), 12f, EigeneAenderungen.textAuf(idx), true)
+        tv.background = a.rounded(EigeneAenderungen.FARBEN[idx], 8)
+        tv.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4))
+        tv.isClickable = true
+        tv.setOnClickListener { notizDialog(rk, el) }
+        parent.addView(tv, a.lp(wc, wc, 0f, 0, 6, 0, 0))
+    }
+
+    private fun notizDialog(rk: String, el: String) {
+        val alt = aend.get(rk, el)
+        var txt = alt?.notiz ?: ""
+        var farbe = alt?.notizFarbe ?: 2
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        feld(col, "Zusatzinfos zu diesem Punkt", "Hier schreiben …", txt, 2) { txt = it }
+        col.addView(a.label("Farbe des Reiters", 12f, a.cTextDim, true), a.lp(mp, wc, 0f, 2, 12, 0, 4))
+        chips(
+            col, EigeneAenderungen.NAMEN, 3,
+            { o -> EigeneAenderungen.NAMEN.indexOf(o) == farbe },
+            { o -> farbe = EigeneAenderungen.NAMEN.indexOf(o).coerceAtLeast(0) }
+        )
+        var dlg: Dialog? = null
+        col.addView(a.makeButton("Reiter löschen", a.kDangerSoft) {
+            dlg?.dismiss()
+            aend.loescheReiter(rk, el)
+            zeige()
+        }, a.lp(mp, wc, 0f, 0, 10, 0, 0))
+        dlg = a.showDialog("Reiter / Zusatzinfo", sv, positive = "Speichern", tall = true) {
+            aend.setzeReiter(rk, el, txt.trim(), farbe)
+            zeige()
+            true
+        }
+    }
+
+    private fun elementMenue(rk: String, el: String, titel: String, onEdit: () -> Unit, extra: EigenPunkt?, ausblendbar: Boolean = true) {
+        val ae = aend.get(rk, el)
+        val geaendert = ae != null && (ae.name != null || ae.text != null)
+        val hatReiter = ae != null && ae.reiter
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        var dlg: Dialog? = null
+        col.addView(a.makeButton("Bearbeiten", a.kSecondary) {
+            dlg?.dismiss()
+            onEdit()
+        }, a.lp(mp, wc, 0f, 0, 0, 0, 8))
+        col.addView(a.makeButton(if (hatReiter) "Reiter / Zusatzinfo öffnen" else "Reiter / Zusatzinfo hinzufügen", a.kSecondary) {
+            dlg?.dismiss()
+            if (!hatReiter) aend.setzeReiter(rk, el, "", 2)
+            notizDialog(rk, el)
+        }, a.lp(mp, wc, 0f, 0, 0, 0, 8))
+        if (extra != null) {
+            col.addView(a.makeButton("Löschen", a.kDangerSoft) {
+                dlg?.dismiss()
+                aend.loescheExtra(extra.id)
+                zeige()
+            }, a.lp(mp, wc))
+        } else {
+            if (geaendert) {
+                col.addView(a.makeButton("Auf Original zurücksetzen", a.kSecondary) {
+                    dlg?.dismiss()
+                    aend.setzeOriginal(rk, el)
+                    zeige()
+                }, a.lp(mp, wc, 0f, 0, 0, 0, 8))
+            }
+            if (ausblendbar) {
+                col.addView(a.makeButton("Ausblenden", a.kDangerSoft) {
+                    dlg?.dismiss()
+                    aend.setzeWeg(rk, el, true)
+                    zeige()
+                }, a.lp(mp, wc))
+            }
+        }
+        dlg = a.showDialog(titel.take(70), col, negative = "Schließen")
+    }
+
+    private fun medEditDialog(rk: String, el: String, m: Med) {
+        val ae = aend.get(rk, el)
+        var name = ae?.name ?: m.name
+        var dosis = ae?.text ?: m.dosis
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        feld(col, "Medikament", "", name, 0) { name = it }
+        feld(col, "Dosierung / Hinweis", "", dosis, 2) { dosis = it }
+        a.showDialog("Medikament bearbeiten", sv, positive = "Speichern", tall = true) {
+            if (name.isBlank()) {
+                toast("Bitte einen Namen eingeben")
+                return@showDialog false
+            }
+            aend.setzeMed(
+                rk, el,
+                if (name.trim() == m.name) null else name.trim(),
+                if (dosis.trim() == m.dosis.trim()) null else dosis.trim()
+            )
+            zeige()
+            true
+        }
+    }
+
+    private fun punktEditDialog(rk: String, el: String, original: String) {
+        val ae = aend.get(rk, el)
+        var txt = ae?.text ?: original
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        feld(col, "Text", "", txt, 2) { txt = it }
+        a.showDialog("Punkt bearbeiten", sv, positive = "Speichern", tall = true) {
+            if (txt.isBlank()) {
+                toast("Der Text darf nicht leer sein – zum Entfernen „Ausblenden“ nutzen")
+                return@showDialog false
+            }
+            aend.setzeText(rk, el, if (txt.trim() == original.trim()) null else txt.trim())
+            zeige()
+            true
+        }
+    }
+
+    // art: "m" = eigenes Medikament, "x" = eigener Punkt unter Maßnahmen
+    private fun extraDialog(rk: String, art: String, x: EigenPunkt?) {
+        var name = x?.name ?: ""
+        var txt = x?.text ?: ""
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        if (art == "m") {
+            feld(col, "Medikament", "z. B. Prednisolon p.o.", name, 0) { name = it }
+            feld(col, "Dosierung / Hinweis", "z. B. 1 mg/kg KG morgens", txt, 2) { txt = it }
+        } else {
+            feld(col, "Eigener Punkt", "Text eingeben", txt, 2) { txt = it }
+        }
+        a.showDialog(
+            if (art == "m") (if (x == null) "Eigenes Medikament" else "Medikament bearbeiten") else (if (x == null) "Eigener Punkt" else "Punkt bearbeiten"),
+            sv, positive = "Speichern", tall = true
+        ) {
+            if ((art == "m" && name.isBlank()) || (art == "x" && txt.isBlank())) {
+                toast("Bitte etwas eingeben")
+                return@showDialog false
+            }
+            val e = x ?: EigenPunkt(aend.neueId(), rk, art, "", "")
+            e.name = name.trim()
+            e.text = txt.trim()
+            aend.speichereExtra(e)
+            zeige()
+            true
+        }
+    }
+
+    private fun punktView(rk: String, el: String, original: String, groesse: Float, praefix: String): View? {
+        val ae = aend.get(rk, el)
+        if (ae != null && ae.weg) return null
+        val text = ae?.text ?: original
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val tv = a.label(praefix + text, groesse, if (ae?.text != null) aend.farbe() else a.cTextSoft)
+        tv.setLineSpacing(a.dp(2).toFloat(), 1f)
+        bedienbar(tv) { elementMenue(rk, el, text, { punktEditDialog(rk, el, original) }, null) }
+        col.addView(tv)
+        notizPill(col, rk, el)
+        return col
+    }
+
+    private fun extraPunktView(rk: String, x: EigenPunkt): View {
+        val el = "z|" + x.id
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val tv = a.label("✎ " + x.text, 13.5f, aend.farbe())
+        tv.setLineSpacing(a.dp(2).toFloat(), 1f)
+        bedienbar(tv) { elementMenue(rk, el, x.text, { extraDialog(rk, "x", x) }, x) }
+        col.addView(tv)
+        notizPill(col, rk, el)
+        return col
+    }
+
+    private fun extraMedKarte(rk: String, x: EigenPunkt): LinearLayout {
+        val el = "z|" + x.id
+        val card = kartenBox(aend.farbe())
+        card.addView(a.label("✎ " + x.name, 15f, aend.farbe(), true))
+        if (x.text.isNotBlank()) {
+            val tv = a.label(x.text, 14f, aend.farbe())
+            tv.setLineSpacing(a.dp(2).toFloat(), 1f)
+            card.addView(tv, a.lp(mp, wc, 0f, 0, 4, 0, 0))
+        }
+        notizPill(card, rk, el)
+        bedienbar(card) { elementMenue(rk, el, x.name, { extraDialog(rk, "m", x) }, x) }
+        return card
+    }
+
+    private fun farbeDialog() {
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        col.addView(a.messageView("Diese Farbe zeigt geänderte und selbst ergänzte Texte in allen Empfehlungen."), a.lp(mp, wc, 0f, 0, 0, 0, 10))
+        chips(
+            col, EigeneAenderungen.NAMEN, 3,
+            { o -> EigeneAenderungen.NAMEN.indexOf(o) == aend.farbeIdx },
+            { o -> aend.setzeFarbe(EigeneAenderungen.NAMEN.indexOf(o).coerceAtLeast(0)) }
+        )
+        a.showDialog("Farbe für Änderungen", col, positive = "Fertig", negative = null) {
+            zeige()
+            true
+        }
     }
 
     // ---- Gedächtnis Baum ----
