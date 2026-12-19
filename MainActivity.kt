@@ -70,12 +70,13 @@ class MainActivity : AppCompatActivity() {
     // 0 = Kategorien, 1 = Unterkategorien, 2 = Lernmodus
     private var screen = 0
 
-    // Obere Navigation: 0 = Wissen (mit Brillenrechner), 1 = Behandlung, 2 = Lernen
+    // Obere Navigation: 0 = Wissen, 1 = Brillenrechner, 2 = Lernen
     private var mainTab = 0
     private val brillenScreen by lazy { BrillenrechnerScreen(this) }
-    private val behandlungScreen by lazy { BehandlungScreen(this) }
-    private var brillenOffen = false
     private val wissenScreen by lazy { WissenScreen(this) }
+    private val behandlungScreen by lazy { BehandlungScreen(this) { switchTab(0) } }
+    // Brillenrechner ist jetzt ein Button im Reiter "Wissen" und öffnet hier
+    private var brillenOffen = false
     private var swipeEnabled = false
     private var gestureDetector: GestureDetector? = null
 
@@ -177,10 +178,10 @@ class MainActivity : AppCompatActivity() {
                 if (brillenOffen) {
                     brillenOffen = false
                     showCategoryScreen()
-                } else if (mainTab == 1 && behandlungScreen.onBack()) {
-                    // vom Reiter "Behandlung" selbst behandelt
                 } else if (mainTab == 0 && wissenScreen.onBack()) {
                     // vom Reiter "Wissen" selbst behandelt
+                } else if (mainTab == 1 && behandlungScreen.onBack()) {
+                    // vom Reiter "Behandlung" selbst behandelt
                 } else if (selectionMode) {
                     exitSelection()
                 } else if (mainTab != 0) {
@@ -550,20 +551,14 @@ class MainActivity : AppCompatActivity() {
     // Zeigt den zuletzt gewählten Reiter (Wissen / Brillenrechner / Lernen)
     private fun showCategoryScreen() {
         when (mainTab) {
-            1 -> showBehandlungTab()
+            1 -> showBehandlung()
             2 -> showLernenScreen()
-            else -> showWissenTab()
+            else -> if (brillenOffen) showBrillenrechner() else showWissenTab()
         }
     }
 
     private fun switchTab(i: Int) {
-        if (i == mainTab) {
-            if (brillenOffen) {
-                brillenOffen = false
-                showCategoryScreen()
-            }
-            return
-        }
+        if (i == mainTab && !brillenOffen) return
         brillenOffen = false
         selectionMode = false
         selected.clear()
@@ -598,7 +593,21 @@ class MainActivity : AppCompatActivity() {
         root.addView(bar, lp(mp, wc, 0f, 0, 0, 0, 4))
     }
 
-    private fun showBehandlungTab() {
+    private fun showBrillenrechner() {
+        screen = 0
+        swipeEnabled = false
+        selectionMode = false
+        selected.clear()
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        setContentView(brillenScreen.build())
+    }
+
+    fun openBrillenrechner() {
+        brillenOffen = true
+        showBrillenrechner()
+    }
+
+    private fun showBehandlung() {
         screen = 0
         swipeEnabled = false
         selectionMode = false
@@ -607,15 +616,17 @@ class MainActivity : AppCompatActivity() {
         setContentView(behandlungScreen.build())
     }
 
-    // Brillenrechner: wird im Reiter "Wissen" per Button geöffnet
-    fun openBrillenrechner() {
-        brillenOffen = true
-        screen = 0
-        swipeEnabled = false
-        selectionMode = false
-        selected.clear()
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        setContentView(brillenScreen.build())
+    // Für den Link "Im Wissen nachschlagen" aus den Therapieempfehlungen
+    fun wissenTreffer(q: String): Int = try {
+        wissenScreen.anzahlTreffer(q)
+    } catch (e: Exception) {
+        0
+    }
+
+    fun wissenOeffnen(q: String) {
+        brillenOffen = false
+        wissenScreen.suchOeffnen(q)
+        if (mainTab == 0) showCategoryScreen() else switchTab(0)
     }
 
     // Reiter "Wissen": Nachschlagewerk (eigene Klasse WissenScreen)
@@ -1717,16 +1728,6 @@ class MainActivity : AppCompatActivity() {
     private fun showPromptGenerator() {
         val form = LinearLayout(this)
         form.orientation = LinearLayout.VERTICAL
-        val inputDis = addField(form, "Einzelne Krankheitsbilder (kommagetrennt, je eine eigene Karte)", "", true, "z. B. AZOOR, MEWDS, Birdshot-Chorioretinopathie")
-        inputDis.minLines = 2
-        var mitDd = true
-        lateinit var ddBtn: TextView
-        ddBtn = makeButton("Differentialdiagnosen mitliefern: Ja", kPrimary, true) {
-            mitDd = !mitDd
-            ddBtn.text = "Differentialdiagnosen mitliefern: " + (if (mitDd) "Ja" else "Nein")
-            ddBtn.alpha = if (mitDd) 1f else 0.6f
-        }
-        form.addView(ddBtn, lp(mp, wc, 0f, 0, 10, 0, 0))
         val inputFree = addField(form, "Thema / Wunsch (Freitext oder Stichwortliste)", "", true, "z.B. Glaukom, Uveitis, Keratokonus, Amotio (Liste mit Kommas) oder: Prüfungsfragen zu Klassifikationen beim Glaukom")
         inputFree.minLines = 3
         val inputTopic = addField(form, "Kategorie (optional)", "", false, "leer = KI ordnet selbst zu")
@@ -1743,22 +1744,21 @@ class MainActivity : AppCompatActivity() {
             tall = true,
             onPositive = {
                 val free = inputFree.text.toString().trim()
-                val dis = inputDis.text.toString().trim()
                 val topic = inputTopic.text.toString().trim()
                 val sub = inputSub.text.toString().trim()
                 val count = inputCount.text.toString().trim()
-                if (free.isEmpty() && topic.isEmpty() && dis.isEmpty()) {
-                    Toast.makeText(this, "Bitte Krankheitsbild, Freitext oder Kategorie angeben.", Toast.LENGTH_SHORT).show()
+                if (free.isEmpty() && topic.isEmpty()) {
+                    Toast.makeText(this, "Bitte Freitext oder Kategorie angeben.", Toast.LENGTH_SHORT).show()
                     false
                 } else {
-                    copyPromptToClipboard(free, topic, sub, count, dis, mitDd)
+                    copyPromptToClipboard(free, topic, sub, count)
                     true
                 }
             }
         )
     }
 
-    private fun copyPromptToClipboard(free: String, topic: String, sub: String, count: String, dis: String, mitDd: Boolean) {
+    private fun copyPromptToClipboard(free: String, topic: String, sub: String, count: String) {
         val subList = standardSubs.joinToString(" | ")
         val existing = allCategories().joinToString(", ")
 
@@ -1785,7 +1785,7 @@ class MainActivity : AppCompatActivity() {
             "8. Unterkategorie: Alle Karten gehören in die Unterkategorie \"$sub\". Schreibe sie exakt so."
         }
 
-        val countEff = if (count.isBlank() && free.isBlank() && dis.isBlank()) "10" else count
+        val countEff = if (count.isBlank() && free.isBlank()) "10" else count
         val wishBlock = if (free.isBlank()) "" else "Meine Wünsche zu den Karten (Freitext): $free\nDas ist die wichtigste inhaltliche Vorgabe. Erstelle die Karten passend dazu. Ist mein Freitext eine Liste von Stichwörtern (durch Kommas getrennt), dann ist jeder Eintrag ein eigenes Thema: Erstelle zu jedem Eintrag mindestens eine Karte.\n"
         val countText = if (countEff.isBlank()) {
             "Erstelle zu jedem Punkt aus meinen Wünschen mindestens eine Karte. Bei umfangreichen Punkten erstelle mehrere Karten (z.B. getrennt nach Krankheitsbild, Einteilung, Diagnostik, Therapie). Keine Füllkarten."
@@ -1796,25 +1796,19 @@ class MainActivity : AppCompatActivity() {
                 (if (free.isNotBlank()) ", passend zu meinen Wünschen oben" else "") +
                 "."
         }
-        val knownTerms = allCards.map { it.begriff }.distinct().take(400).joinToString("; ")
+        val knownTerms = allCards.map { it.begriff }.distinct().take(250).joinToString("; ")
         val dupRule = if (knownTerms.isBlank()) {
             "7. Keine Duplikate: Erstelle jede Karte nur einmal."
         } else {
             "7. Keine Duplikate: Diese Karten habe ich schon, erstelle sie nicht noch einmal: $knownTerms"
         }
 
-        val disBlock = if (dis.isBlank()) "" else "Einzelne Krankheitsbilder (jedes bekommt eine EIGENE Karte; BEGRIFF = ausgeschriebener Name mit gängiger Abkürzung, z.B. \"Acute zonal occult outer retinopathy (AZOOR)\"): $dis\n"
-        val ddRule = if (mitDd) {
-            "10. Differentialdiagnosen: Nenne die wichtigsten DD jeder Karte im Feld WISSENSWERTES in einer Zeile \"DD: ...\" mit je 3-5 Wörtern Abgrenzungsmerkmal. Für wichtige DD, die in meiner Liste vorhandener Karten NICHT vorkommen, erstelle zusätzlich je eine eigene Karte in derselben Kategorie. Für DD, die schon vorhanden sind oder in dieser Antwort bereits eine Karte haben, erstelle KEINE zweite Karte, sondern nenne sie nur im DD-Feld. Jeder BEGRIFF darf in der gesamten Antwort nur einmal vorkommen."
-        } else {
-            "10. Differentialdiagnosen: Keine zusätzlichen Karten dafür anlegen; nur kurz in WISSENSWERTES erwähnen."
-        }
         val promptText = """
 Rolle: Du bist ein erfahrener Ophthalmologe und Prüfer für die deutsche Facharztprüfung Augenheilkunde. Deine Aufgabe ist es, hochwertige, prüfungsrelevante Lernkarten zu erstellen.
 
 Kontext: Ich lerne für die deutsche Facharztprüfung. Meine App importiert Textblöcke im unten stehenden Format. Bitte liefere die Karten im exakten Format, damit der Import fehlerfrei funktioniert.
 
-$wishBlock$disBlock
+$wishBlock
 Format (strikt einhalten):
 KATEGORIE: $katFormat
 UNTERKATEGORIE: $subFormat
@@ -1835,7 +1829,6 @@ Regeln für die Inhalte (sehr wichtig):
 $dupRule
 $subRule
 $katRule
-$ddRule
 
 Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung, keine Erklärung, keine Formatierung mit Markdown-Codeblöcken (```), damit ich direkt kopieren kann.
         """.trimIndent()
@@ -1891,10 +1884,10 @@ Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung
 
     fun showBackupMenu() {
         val items = mutableListOf<MenuItem>()
-        items.add(MenuItem("Gesamt-Backup speichern (alle Inhalte)", kPrimary) { startBackupSave() })
-        items.add(MenuItem("Aus Backup-Datei wiederherstellen (alle Inhalte)", kSecondary) { startBackupLoad() })
+        items.add(MenuItem("Komplett-Backup speichern (Karten, Wissen, Therapie-Äste)", kPrimary) { startBackupSave() })
+        items.add(MenuItem("Aus Backup-Datei wiederherstellen", kSecondary) { startBackupLoad() })
         items.add(MenuItem("Alle Karten als Text kopieren", kSecondary) { exportCards() })
-        showMenuDialog("Backup & Export", items)
+        showMenuDialog("Backup & Export (alles)", items)
     }
 
     private fun startBackupSave() {
@@ -1934,15 +1927,24 @@ Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung
             root.put("cards", arr)
             root.put("extraCats", JSONArray(extraCats.toList()))
             root.put("extraSubs", JSONArray(extraSubs.toList()))
-            root.put("wissen", wissenScreen.exportJson())
-            root.put("behandlung", behandlungExport())
+            try {
+                val wd = wissenScreen.sicherungDaten()
+                if (wd != null) root.put("wissen", wd)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            try {
+                root.put("behandlung", behandlungScreen.sicherungDaten())
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
             val out = contentResolver.openOutputStream(uri, "wt")
             if (out == null) {
                 Toast.makeText(this, "Datei konnte nicht geschrieben werden.", Toast.LENGTH_LONG).show()
                 return
             }
             out.use { it.write(root.toString(2).toByteArray(Charsets.UTF_8)) }
-            Toast.makeText(this, "Gesamt-Backup gespeichert (Karten, Wissen, Behandlung).", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Backup gespeichert (${allCards.size} Karten).", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             e.printStackTrace()
             Toast.makeText(this, "Backup fehlgeschlagen.", Toast.LENGTH_LONG).show()
@@ -1960,16 +1962,14 @@ Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung
             val loaded = mutableListOf<Flashcard>()
             val newCats = mutableSetOf<String>()
             val newSubs = mutableSetOf<String>()
-            var wissenTmp: JSONObject? = null
-            var behTmp: JSONObject? = null
+            var wissenObj: JSONObject? = null
+            var behObj: JSONObject? = null
             val cardsArray: JSONArray
             if (text.startsWith("[")) {
                 cardsArray = JSONArray(text)
             } else {
                 val obj = JSONObject(text)
                 cardsArray = obj.getJSONArray("cards")
-                wissenTmp = obj.optJSONObject("wissen")
-                behTmp = obj.optJSONObject("behandlung")
                 val ca = obj.optJSONArray("extraCats")
                 if (ca != null) {
                     for (i in 0 until ca.length()) newCats.add(ca.getString(i))
@@ -1978,28 +1978,37 @@ Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung
                 if (sa != null) {
                     for (i in 0 until sa.length()) newSubs.add(sa.getString(i))
                 }
+                wissenObj = obj.optJSONObject("wissen")
+                behObj = obj.optJSONObject("behandlung")
             }
             for (i in 0 until cardsArray.length()) {
                 loaded.add(cardFromJson(cardsArray.getJSONObject(i), true))
             }
-            val wObj = wissenTmp
-            val bObj = behTmp
             if (loaded.isEmpty()) {
                 Toast.makeText(this, "Keine Karten in der Datei gefunden.", Toast.LENGTH_LONG).show()
                 return
             }
             showDialog(
                 title = "Backup wiederherstellen?",
-                content = messageView("Die Datei enthält ${loaded.size} Karten" + (if (wObj != null || bObj != null) " sowie Wissen und Behandlung (Ergänzungen, Prüfungen, letzte Fälle)" else "") + ". Deine aktuellen Inhalte in diesen Bereichen werden dadurch ersetzt."),
+                content = messageView(
+                    "Die Datei enthält ${loaded.size} Karten" +
+                        (if (wissenObj != null) ", den Wissensstand" else "") +
+                        (if (behObj != null) " und die eigenen Therapie-Bäume/-Äste" else "") +
+                        ". Deine aktuellen ${allCards.size} Karten" +
+                        (if (wissenObj != null || behObj != null) " und die genannten Inhalte" else "") +
+                        " werden dadurch ersetzt."
+                ),
                 positive = "Wiederherstellen",
                 onPositive = {
                     allCards = loaded
                     extraCats = newCats
                     extraSubs = newSubs
-                    if (wObj != null) wissenScreen.importJson(wObj)
-                    if (bObj != null) behandlungImport(bObj)
                     saveData()
                     saveMeta()
+                    val wo = wissenObj
+                    if (wo != null) wissenScreen.sicherungEinspielen(wo)
+                    val bo = behObj
+                    if (bo != null) behandlungScreen.sicherungEinspielen(bo)
                     Toast.makeText(this, "${loaded.size} Karten wiederhergestellt.", Toast.LENGTH_LONG).show()
                     showCategoryScreen()
                     true
@@ -2009,26 +2018,6 @@ Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung
             e.printStackTrace()
             Toast.makeText(this, "Das ist keine gültige Backup-Datei.", Toast.LENGTH_LONG).show()
         }
-    }
-
-    private fun behandlungExport(): JSONObject {
-        val o = JSONObject()
-        for ((k, v) in getSharedPreferences("quackmed_behandlung", MODE_PRIVATE).all) {
-            if (v is String) o.put(k, v) else if (v is Long) o.put(k, v)
-        }
-        return o
-    }
-
-    private fun behandlungImport(o: JSONObject) {
-        val ed = getSharedPreferences("quackmed_behandlung", MODE_PRIVATE).edit().clear()
-        val keys = o.keys()
-        while (keys.hasNext()) {
-            val k = keys.next()
-            val v = o.get(k)
-            if (v is String) ed.putString(k, v) else if (v is Number) ed.putLong(k, v.toLong())
-        }
-        ed.apply()
-        behandlungScreen.alleZuruecksetzen()
     }
 
     private fun exportCards() {
@@ -2112,7 +2101,7 @@ Ausgabe: Antworte ausschließlich mit dem Codeblock der Karten. Keine Einleitung
             if (kat.isNotBlank() && beg.isNotBlank()) {
                 kat = normalizeCategory(kat)
                 val normSub = normalizeSub(kat, sub)
-                val existing = allCards.find { it.begriff.trim().equals(beg.trim(), ignoreCase = true) && it.kategorie == kat }
+                val existing = allCards.find { it.begriff == beg && it.kategorie == kat }
                 if (existing != null) {
                     existing.definition = def
                     existing.diagnose = diag

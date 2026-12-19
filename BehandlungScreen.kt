@@ -36,6 +36,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
     private val eig = EigeneBehandlung(prefs)
     private var fundCache: List<Fund>? = null
     private var suchText = ""
+    private var notfallModus = false
 
     private val presets = mapOf(
         "Prednisolon" to listOf(1.0, 5.0, 10.0, 20.0, 50.0),
@@ -249,6 +250,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         untertitel: String,
         onLong: (() -> Unit)? = null,
         eigen: Boolean = false,
+        notfall: Boolean = false,
         onClick: () -> Unit
     ): LinearLayout {
         val row = LinearLayout(a)
@@ -260,7 +262,7 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         row.isFocusable = true
         val col = LinearLayout(a)
         col.orientation = LinearLayout.VERTICAL
-        col.addView(a.label(titel, 15.5f, if (eigen) a.cGold else a.cText, true))
+        col.addView(a.label(titel, 15.5f, if (notfall) a.cRed else if (eigen) a.cGold else a.cText, true))
         if (untertitel.isNotBlank()) {
             val s = a.label(untertitel, 12.5f, a.cTextDim)
             s.setPadding(0, a.dp(3), 0, 0)
@@ -364,10 +366,6 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
 
         val kopf = LinearLayout(a)
         kopf.orientation = LinearLayout.HORIZONTAL
-        kopf.addView(a.makeButton("‹ Wissen", a.kGhost, true) {
-            zuruecksetzen()
-            onExit()
-        })
         root.addView(kopf, a.lp(mp, wc, 0f, 0, 10, 0, 4))
 
         root.addView(a.label("Behandlung", 22f, a.cText, true), a.lp(mp, wc, 0f, 2, 0, 0, 2))
@@ -404,7 +402,11 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         root.addView(suchFeld, a.lp(mp, wc, 0f, 0, 0, 0, 10))
         fun suchen(q: String) {
             suchText = q
-            if (q.isBlank()) {
+            if (notfallModus) {
+                liste.visibility = View.GONE
+                suchBox.visibility = View.VISIBLE
+                fuelleNotfall(suchBox)
+            } else if (q.isBlank()) {
                 suchBox.visibility = View.GONE
                 liste.visibility = View.VISIBLE
             } else {
@@ -417,11 +419,20 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
+                notfallModus = false
                 suchen(s?.toString() ?: "")
             }
         })
         suchen(suchText)
 
+        val nNotfall = funde().count { istNotfall(it.e) }
+        liste.addView(
+            zeilenRow("❗ Notfälle – Übersicht", "$nNotfall Notfallbilder aus allen Bäumen", null, false, true) {
+                notfallModus = true
+                suchen(suchText)
+            },
+            a.lp(mp, wc, 0f, 0, 2, 0, 12)
+        )
         liste.addView(kleinTitel("THERAPIEBÄUME"), a.lp(mp, wc, 0f, 2, 2, 0, 8))
         for (b in eig.alle()) {
             val eb = eig.eigenerBaum(b.id)
@@ -456,8 +467,9 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         bk.addView(a.makeButton("Kopieren", a.kSecondary, true) { eigenKopieren() }, a.lp(0, wc, 1f, 0, 0, 6, 0))
         bk.addView(a.makeButton("Einfügen", a.kSecondary, true) { eigenEinfuegen() }, a.lp(0, wc, 1f, 6, 0, 0, 0))
         liste.addView(bk, a.lp(mp, wc, 0f, 0, 0, 0, 6))
+        liste.addView(a.makeButton("Komplett-Backup (Datei) …", a.kSecondary, true) { a.showBackupMenu() }, a.lp(mp, wc, 0f, 0, 0, 0, 6))
         liste.addView(
-            a.label("Sichert nur deine eigenen Bäume und Äste als Text in der Zwischenablage (z. B. in eine Notiz einfügen). Das Karten-Backup bleibt im Reiter „Lernen“.", 11.5f, a.cTextFaint),
+            a.label("„Kopieren/Einfügen“ sichert nur deine Bäume und Äste als Text. Das Komplett-Backup sichert zusätzlich Karten und Wissen und stellt alles exakt wieder her.", 11.5f, a.cTextFaint),
             a.lp(mp, wc, 0f, 2, 0, 2, 10)
         )
         val fuss = a.label(
@@ -521,14 +533,25 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
         }
 
         inhalt.addView(a.label(k.frage, 19f, a.cText, true), a.lp(mp, wc, 0f, 2, 12, 0, 12))
-        for ((i, w) in k.wahlen.withIndex()) {
+        // Notfälle zuerst (Anzeige-Reihenfolge); der Pfad nutzt weiter den echten Index i
+        val reihenfolge = k.wahlen.indices.sortedBy { idx ->
+            val z = k.wahlen[idx].ziel
+            val ze = z.ergebnis
+            if (ze != null) { if (istNotfall(ze)) 0 else 2 } else { if (hatNotfall(z)) 1 else 2 }
+        }
+        for (i in reihenfolge) {
+            val w = k.wahlen[i]
             val eid = eig.eigenId(w.ziel)
+            val ze = w.ziel.ergebnis
+            val leafNotfall = ze != null && istNotfall(ze)
+            val astNotfall = ze == null && hatNotfall(w.ziel)
             inhalt.addView(
                 zeilenRow(
-                    if (eid != null) "✎ " + w.text else w.text,
-                    "",
+                    (if (leafNotfall) "❗ " else "") + (if (eid != null) "✎ " else "") + w.text,
+                    if (astNotfall) "enthält Notfälle ❗" else "",
                     if (eid != null) ({ astMenue(w.ziel) }) else null,
-                    eid != null
+                    eid != null,
+                    leafNotfall
                 ) {
                     pfad.add(i)
                     if (w.ziel.ergebnis != null) {
@@ -598,6 +621,9 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
 
         inhalt.addView(kleinTitel("VERDACHTSDIAGNOSE"), a.lp(mp, wc, 0f, 2, 6, 0, 4))
         inhalt.addView(a.label(erg.diagnose, 20f, a.cText, true), a.lp(mp, wc, 0f, 2, 0, 0, 6))
+        if (istNotfall(erg)) {
+            inhalt.addView(a.label("❗ NOTFALL – nicht vertrösten", 13f, a.cRed, true), a.lp(mp, wc, 0f, 2, 0, 0, 6))
+        }
         val eid = if (k != null) eig.eigenId(k) else null
         if (eid != null) {
             inhalt.addView(a.label("✎ Eigener Eintrag (selbst ergänzt)", 12.5f, a.cGold, true), a.lp(mp, wc, 0f, 2, 0, 0, 6))
@@ -652,6 +678,13 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
             a.makeButton("Anpassungen (Gewicht, Allergien …)", a.kPrimary) { anpDialog(erg) },
             a.lp(mp, wc, 0f, 0, 6, 0, 10)
         )
+        val wq = wissenQuery(erg.diagnose)
+        if (wq != null) {
+            inhalt.addView(
+                a.makeButton("Im Wissen nachschlagen →", a.kSecondary) { a.wissenOeffnen(wq) },
+                a.lp(mp, wc, 0f, 0, 0, 0, 10)
+            )
+        }
         if (erg.kortison) {
             inhalt.addView(
                 a.makeButton("Ausschleichen / Tabletten berechnen →", a.kSecondary) {
@@ -1118,6 +1151,107 @@ class BehandlungScreen(private val a: MainActivity, private val onExit: () -> Un
                 a.lp(mp, wc, 0f, 0, 0, 0, 10)
             )
         }
+    }
+
+
+    // ---------------------------------------------------------------
+    // Notfälle, Wissens-Link, Sicherung
+    // ---------------------------------------------------------------
+
+    private fun istNotfall(e: Ergebnis): Boolean {
+        val t = (e.diagnose + " " + (e.warnung ?: "")).lowercase(java.util.Locale.GERMAN)
+        return t.contains("notfall") || t.contains("lebensbedrohlich") || t.contains("visusbedrohlich") || t.contains("sehbedrohlich")
+    }
+
+    private fun hatNotfall(k: Knoten): Boolean {
+        val e = k.ergebnis
+        if (e != null) return istNotfall(e)
+        return k.wahlen.any { hatNotfall(it.ziel) }
+    }
+
+    private fun fuelleNotfall(box: LinearLayout) {
+        box.removeAllViews()
+        box.addView(
+            zeilenRow("‹ Zurück zur Liste", "") {
+                notfallModus = false
+                zeige()
+            },
+            a.lp(mp, wc, 0f, 0, 0, 0, 10)
+        )
+        val liste = funde().filter { istNotfall(it.e) }
+        box.addView(a.label("${liste.size} Notfallbilder – antippen öffnet die Empfehlung", 12f, a.cRed, true), a.lp(mp, wc, 0f, 2, 0, 0, 8))
+        for (f in liste) {
+            box.addView(
+                zeilenRow("❗ " + f.e.diagnose, f.b.titel, null, false, true) {
+                    baum = f.b
+                    pfad.clear()
+                    pfad.addAll(f.p)
+                    anp.zuruecksetzen()
+                    ansicht = 2
+                    zeige()
+                },
+                a.lp(mp, wc, 0f, 0, 0, 0, 10)
+            )
+        }
+    }
+
+    // Suchbegriff im Wissen zu einer Diagnose; null, wenn dort nichts dazu steht
+    private fun wissenQuery(diagnose: String): String? {
+        val d = diagnose.lowercase(java.util.Locale.GERMAN)
+        val karte = listOf(
+            "aderhautnävus" to "TFSOM",
+            "aderhautmelanom" to "Aderhautmelanom",
+            "retinoblastom" to "Retinoblastom",
+            "ablatio" to "Lincoff",
+            "diabetische retinopathie" to "4-2-1",
+            "zentralarterienverschluss" to "Zentralarterienverschluss",
+            "frühgeborenenretinopathie" to "Frühgeborenenretinopathie",
+            "hydroxychloroquin" to "Hydroxychloroquin",
+            "horner" to "Horner",
+            "okulomotoriusparese" to "Okulomotoriusparese",
+            "trochlearis" to "Parks",
+            "abduzensparese" to "Augenmuskelnerven",
+            "papillenödem" to "Papillenödem",
+            "intrakranielle hypertension" to "Papillenödem",
+            "myasthenia" to "Myasthenie",
+            "amblyopie" to "Amblyopie",
+            "endokrine orbitopathie" to "Clinical Activity Score",
+            "dysthyreote" to "Clinical Activity Score"
+        )
+        for ((k, q) in karte) {
+            if (d.contains(k) && a.wissenTreffer(q) > 0) return q
+        }
+        val wort = diagnose.split(" ", "/", "(", ",", "-").firstOrNull { it.length >= 6 } ?: return null
+        return if (a.wissenTreffer(wort) > 0) wort else null
+    }
+
+    fun sicherungDaten(): JSONObject {
+        val o = JSONObject()
+        try {
+            o.put("eigen", JSONObject(eig.toJson()))
+            o.put("verlaufBaum", prefs.getString("baum", "[]"))
+            o.put("verlaufTab", prefs.getString("tab", "[]"))
+        } catch (e: Exception) {
+        }
+        return o
+    }
+
+    fun sicherungEinspielen(o: JSONObject) {
+        try {
+            val e = o.optJSONObject("eigen")
+            if (e != null) eig.ersetzeAlles(e.toString())
+            prefs.edit()
+                .putString("baum", o.optString("verlaufBaum", "[]"))
+                .putString("tab", o.optString("verlaufTab", "[]"))
+                .apply()
+        } catch (e: Exception) {
+        }
+        fundCache = null
+        baum = null
+        pfad.clear()
+        anp.zuruecksetzen()
+        ansicht = 0
+        notfallModus = false
     }
 
     // ---- Gedächtnis Baum ----

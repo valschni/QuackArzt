@@ -234,7 +234,7 @@ class EigeneBehandlung(private val prefs: SharedPreferences) {
         return root.toString()
     }
 
-    private fun parse(t: String): Pair<List<EigenBaum>, List<EigenAst>> {
+    private fun parse(t: String, leerErlaubt: Boolean = false): Pair<List<EigenBaum>, List<EigenAst>> {
         val root = JSONObject(t.trim())
         val nb = mutableListOf<EigenBaum>()
         val na = mutableListOf<EigenAst>()
@@ -267,7 +267,7 @@ class EigeneBehandlung(private val prefs: SharedPreferences) {
                 )
             }
         }
-        if (nb.isEmpty() && na.isEmpty()) throw IllegalArgumentException("leer")
+        if (!leerErlaubt && nb.isEmpty() && na.isEmpty()) throw IllegalArgumentException("leer")
         return Pair(nb, na)
     }
 
@@ -286,6 +286,21 @@ class EigeneBehandlung(private val prefs: SharedPreferences) {
             baeume.addAll(p.first)
             aeste.addAll(p.second)
         } catch (e: Exception) {
+        }
+    }
+
+    // Ersetzt ALLES exakt durch den Stand aus der Sicherung (auch leer). true = geklappt.
+    fun ersetzeAlles(text: String): Boolean {
+        return try {
+            val p = parse(text, true)
+            baeume.clear()
+            aeste.clear()
+            baeume.addAll(p.first)
+            aeste.addAll(p.second)
+            aenderung()
+            true
+        } catch (e: Exception) {
+            false
         }
     }
 

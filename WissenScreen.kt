@@ -1,6 +1,8 @@
 package com.example.augenkarten
 
 import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.text.Editable
 import android.text.InputType
@@ -44,8 +46,6 @@ class WissenScreen(private val a: MainActivity) {
     private val auswahl = mutableSetOf<String>()
     private var listeBox: LinearLayout? = null
     private var leiste: LinearLayout? = null
-    // Ansicht 3 = Bereich "Behandlung" (eigene Klasse BehandlungScreen)
-    private val behandlung by lazy { BehandlungScreen(a) { zurUebersicht() } }
 
     init {
         laden()
@@ -97,6 +97,219 @@ class WissenScreen(private val a: MainActivity) {
             }
             kats.add(k)
         }
+    }
+
+    // ---------------------------------------------------------------
+    // KI-Prompt, KI-Import, Sicherung, Suche von außen
+    // ---------------------------------------------------------------
+
+    private val standardPrompt = """
+Rolle: Du bist ein erfahrener Ophthalmologe (deutscher Facharztstandard) und schreibst knappe Nachschlage-Einträge für eine Wissens-App.
+
+Thema: {THEMA}
+Kategorie: {KATEGORIE}
+
+Format (strikt einhalten; mehrere Einträge durch eine Zeile mit --- trennen):
+KATEGORIE: [Kategorie]
+TITEL: [Krankheitsbild / Thema]
+TEXT:
+## Zwischenüberschrift
+- Stichpunkt
+  - Unterpunkt (zwei Leerzeichen davor)
+|! Spalte A | Spalte B
+| Zelle | Zelle
+---
+
+Regeln:
+1. Knapp und praxisrelevant: Leitbefunde, Diagnostik, Differentialdiagnosen, Therapie mit Wirkstoff und Dosis, Notfallzeichen.
+2. Merksätze mit der Bedeutung jedes Buchstabens (z. B. bei Klassifikationen und Risikofaktoren).
+3. Deutscher Standard (AWMF, DOG, BVA, Kanski), konkrete Zahlen und Grenzwerte.
+4. Keine Duplikate: Diese Einträge gibt es schon: {VORHANDEN}
+5. Ausgabe nur die Einträge, ohne Einleitung und ohne Markdown-Codeblock.
+""".trimIndent()
+
+    private fun uiPrefs() = a.getSharedPreferences("quackmed_wissen_ui", Context.MODE_PRIVATE)
+
+    private fun kiVorlage(): String = uiPrefs().getString("kiPrompt", null) ?: standardPrompt
+
+    private fun kiPromptDialog() {
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        col.addView(a.label("Thema / Krankheitsbilder (Freitext oder Liste mit Kommas)", 12f, a.cTextDim, true), a.lp(mp, wc, 0f, 2, 0, 0, 4))
+        val eT = a.styledEdit("z. B. AZOOR, MEWDS, APMPPE", "", true)
+        eT.minLines = 3
+        col.addView(eT, a.lp(mp, wc))
+        col.addView(a.label("Kategorie (optional)", 12f, a.cTextDim, true), a.lp(mp, wc, 0f, 2, 10, 0, 4))
+        val eK = a.styledEdit("leer = KI wählt passend", "", false)
+        col.addView(eK, a.lp(mp, wc))
+        a.showDialog("KI-Prompt für Wissen", sv, positive = "Kopieren", tall = true) {
+            val t = eT.text.toString().trim()
+            if (t.isEmpty()) {
+                toast("Bitte ein Thema angeben")
+                return@showDialog false
+            }
+            kiPromptKopieren(t, eK.text.toString().trim())
+            true
+        }
+    }
+
+    private fun kiPromptKopieren(thema: String, kat: String) {
+        try {
+            val vorhanden = kats.flatMap { k -> k.eintraege.map { it.titel } }.distinct().take(250).joinToString("; ")
+            val katText = if (kat.isBlank()) {
+                "wähle passend, bevorzugt eine vorhandene: " + kats.joinToString(", ") { it.name }
+            } else {
+                kat
+            }
+            val p = kiVorlage()
+                .replace("{THEMA}", thema)
+                .replace("{KATEGORIE}", katText)
+                .replace("{VORHANDEN}", if (vorhanden.isBlank()) "(noch keine)" else vorhanden)
+            val cm = a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("KI-Prompt Wissen", p))
+            toast("Prompt kopiert – jetzt im Chat einfügen")
+        } catch (e: Exception) {
+            toast("Kopieren fehlgeschlagen")
+        }
+    }
+
+    private fun kiPromptEditor() {
+        val col = LinearLayout(a)
+        col.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(a)
+        sv.addView(col)
+        col.addView(
+            a.messageView("Platzhalter bleiben stehen: {THEMA}, {KATEGORIE}, {VORHANDEN} – die App ersetzt sie beim Kopieren."),
+            a.lp(mp, wc, 0f, 0, 0, 0, 8)
+        )
+        val et = a.styledEdit("Vorlage", kiVorlage(), true)
+        et.minLines = 14
+        col.addView(et, a.lp(mp, wc))
+        a.showDialog(
+            "KI-Prompt-Vorlage bearbeiten", sv,
+            positive = "Speichern", negative = "Standard",
+            onNegative = {
+                uiPrefs().edit().remove("kiPrompt").apply()
+                toast("Standardvorlage wiederhergestellt")
+            },
+            tall = true
+        ) {
+            val t = et.text.toString()
+            if (t.isBlank()) {
+                toast("Die Vorlage darf nicht leer sein")
+                return@showDialog false
+            }
+            uiPrefs().edit().putString("kiPrompt", t).apply()
+            toast("Vorlage gespeichert")
+            true
+        }
+    }
+
+    private fun kiImportDialog() {
+        val et = a.styledEdit("KATEGORIE: Netzhaut\nTITEL: …\nTEXT:\n## …\n- …\n---", "", true)
+        et.minLines = 10
+        val sv = ScrollView(a)
+        sv.addView(et)
+        a.showDialog("Einträge aus KI-Text einlesen", sv, positive = "Einlesen", tall = true) {
+            val n = kiImportieren(et.text.toString())
+            if (n <= 0) {
+                toast("Format nicht erkannt (KATEGORIE:, TITEL:, TEXT:)")
+                return@showDialog false
+            }
+            speichern()
+            toast("$n Einträge eingelesen")
+            zeige()
+            true
+        }
+    }
+
+    // Gleicher Titel in derselben Kategorie wird aktualisiert, sonst neu angelegt
+    private fun kiImportieren(t: String): Int {
+        var n = 0
+        for (block in t.split(Regex("(?m)^\\s*---\\s*\$"))) {
+            var kat = ""
+            var titel = ""
+            var inText = false
+            val sb = StringBuilder()
+            for (zeile in block.trim().lines()) {
+                val u = zeile.trim()
+                val up = u.uppercase(Locale.GERMAN)
+                if (!inText) {
+                    if (up.startsWith("KATEGORIE:")) {
+                        kat = u.substring(10).trim()
+                    } else if (up.startsWith("TITEL:")) {
+                        titel = u.substring(6).trim()
+                    } else if (up.startsWith("TEXT:")) {
+                        inText = true
+                        val r = u.substring(5).trim()
+                        if (r.isNotEmpty()) sb.append(r).append("\n")
+                    }
+                } else {
+                    sb.append(zeile.trimEnd()).append("\n")
+                }
+            }
+            if (titel.isBlank()) continue
+            val katName = if (kat.isBlank()) "Unsortiert" else kat
+            val k = kats.firstOrNull { it.name.equals(katName, ignoreCase = true) }
+                ?: Kategorie(katName).also { kats.add(it) }
+            val text = sb.toString().trim()
+            val vorhanden = k.eintraege.firstOrNull { it.titel.equals(titel, ignoreCase = true) }
+            if (vorhanden != null) {
+                vorhanden.text = text
+            } else {
+                k.eintraege.add(Eintrag(neueId(), titel, text))
+            }
+            n++
+        }
+        return n
+    }
+
+    // Komplett-Backup: der ganze Wissensstand samt Merkliste der eingespielten Nachträge
+    fun sicherungDaten(): JSONObject? {
+        return try {
+            val o = JSONObject()
+            if (datei.exists()) o.put("daten", JSONObject(datei.readText()))
+            val p = a.getSharedPreferences("quackmed_wissen_nachtrag", Context.MODE_PRIVATE)
+            val ids = JSONArray()
+            for (x in (p.getStringSet("ids", null) ?: emptySet<String>())) ids.put(x)
+            o.put("nachtragIds", ids)
+            o
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun sicherungEinspielen(o: JSONObject) {
+        try {
+            val d = o.optJSONObject("daten")
+            if (d != null) datei.writeText(d.toString())
+            val ids = o.optJSONArray("nachtragIds")
+            if (ids != null) {
+                val set = mutableSetOf<String>()
+                for (i in 0 until ids.length()) set.add(ids.getString(i))
+                a.getSharedPreferences("quackmed_wissen_nachtrag", Context.MODE_PRIVATE)
+                    .edit().putStringSet("ids", set).apply()
+            }
+            laden()
+            nachtragEinspielen()
+        } catch (e: Exception) {
+            toast("Wissen konnte nicht wiederhergestellt werden")
+        }
+        aktKat = null
+        aktEintrag = null
+        ansicht = 0
+        suche = ""
+    }
+
+    fun anzahlTreffer(q: String): Int = suchen(q).size
+
+    fun suchOeffnen(q: String) {
+        aktKat = null
+        aktEintrag = null
+        ansicht = 0
+        suche = q
     }
 
     // Spielt neue Einträge aus WissenNachtrag genau einmal ein (gemerkt über die ID), damit Löschen/Ändern bleibt
@@ -173,7 +386,6 @@ class WissenScreen(private val a: MainActivity) {
             if (ansicht == 2) ansicht = 1
         }
         return when {
-            ansicht == 3 -> behandlung.build()
             ansicht == 1 && k != null -> bauKategorie(k)
             ansicht == 2 && k != null && e != null -> bauEintrag(k, e)
             else -> {
@@ -199,13 +411,6 @@ class WissenScreen(private val a: MainActivity) {
 
     // Gibt true zurück, wenn der Zurück-Knopf hier schon behandelt wurde
     fun onBack(): Boolean {
-        if (ansicht == 3) {
-            if (!behandlung.onBack()) {
-                ansicht = 0
-                zeige()
-            }
-            return true
-        }
         if (ansicht == 2) {
             aktEintrag = null
             ansicht = 1
@@ -381,10 +586,7 @@ class WissenScreen(private val a: MainActivity) {
         root.addView(a.label("$gesamt Einträge in ${kats.size} Kategorien", 13f, a.cTextDim), a.lp(mp, wc, 0f, 0, 0, 0, 12))
 
         root.addView(
-            a.makeButton("Behandlung  ›", a.kPrimary) {
-                ansicht = 3
-                zeige()
-            },
+            a.makeButton("Brillenrechner  ›", a.kPrimary) { a.openBrillenrechner() },
             a.lp(mp, wc, 0f, 0, 0, 0, 12)
         )
 
@@ -396,7 +598,23 @@ class WissenScreen(private val a: MainActivity) {
         btns.orientation = LinearLayout.HORIZONTAL
         btns.addView(a.makeButton("+ Info", a.kPrimary) { eintragDialog(null, null) }, a.lp(0, wc, 1f, 0, 0, 6, 0))
         btns.addView(a.makeButton("+ Kategorie", a.kSecondary) { kategorieNeuDialog { zeige() } }, a.lp(0, wc, 1f, 6, 0, 0, 0))
-        root.addView(btns, a.lp(mp, wc, 0f, 0, 0, 0, 12))
+        root.addView(btns, a.lp(mp, wc, 0f, 0, 0, 0, 8))
+
+        val btns2 = LinearLayout(a)
+        btns2.orientation = LinearLayout.HORIZONTAL
+        val kiBtn = a.makeButton("KI-Prompt", a.kSecondary, true) { kiPromptDialog() }
+        kiBtn.setOnLongClickListener {
+            kiPromptEditor()
+            true
+        }
+        btns2.addView(kiBtn, a.lp(0, wc, 1f, 0, 0, 4, 0))
+        btns2.addView(a.makeButton("KI-Import", a.kSecondary, true) { kiImportDialog() }, a.lp(0, wc, 1f, 4, 0, 4, 0))
+        btns2.addView(a.makeButton("Backup", a.kSecondary, true) { a.showBackupMenu() }, a.lp(0, wc, 1f, 4, 0, 0, 0))
+        root.addView(btns2, a.lp(mp, wc, 0f, 0, 0, 0, 4))
+        root.addView(
+            a.label("KI-Prompt lange drücken: Vorlage bearbeiten", 11.5f, a.cTextFaint),
+            a.lp(mp, wc, 0f, 4, 0, 0, 10)
+        )
 
         val scroll = ScrollView(a)
         scroll.isVerticalScrollBarEnabled = false
